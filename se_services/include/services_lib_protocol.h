@@ -3,6 +3,11 @@
  *
  * @brief Private header file for services library
  *
+ * Secure Enclave SERVICES. Application SERVICES C library and examples.
+ * The library supports boot, clocks, cryptography, external system 0,
+ * service support functions, maintenance, system, update, power,
+ * pad control, pin mux, and error handling.
+ *
  * @par
  * @defgroup services-host-boot        BOOT
  * @defgroup services-host-clocks      CLOCKS
@@ -17,22 +22,6 @@
  * @defgroup services-host-aipm        AIPM
  * @defgroup services-host-padcontrol  PADCONTROL
  * @defgroup services-host-pinmux      PINMUX
- *
- * @page Secure Enclave SERVICES
- * Application SERVICES C library and examples
- * - Library supports the following SERVICES
- *  -# Boot
- *  -# Clock (PLL, XTAL, Dividers, Clock Sources)
- *  -# CRYPTOGRAPHIC
- *  -# External System 0
- *  -# SERVICES support functions
- *  -# Maintenance
- *  -# System
- *  -# Update
- *  -# Power
- *  -# Padcontrol
- *  -# PinMux
- *  -# Error Handling support
  *
  * Copyright (C) 2024 Alif Semiconductor - All Rights Reserved.
  * Use, distribution and modification of this code is permitted under the
