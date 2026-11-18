@@ -1,0 +1,124 @@
+/**
+ * @file Driver_ADC.c
+ * @brief ADC CMSIS-Driver implementation.
+ */
+/**
+ * @file Driver_CMP.c
+ * @brief Comparator CMSIS-Driver implementation.
+ */
+/**
+ * @file Driver_CMP_Private.h
+ * @brief Comparator CMSIS-Driver private interface.
+ */
+/**
+ * @file Driver_CRC.c
+ * @brief CRC CMSIS-Driver implementation.
+ */
+/**
+ * @file Driver_CRC_Private.h
+ * @brief CRC CMSIS-Driver private interface.
+ */
+/**
+ * @file Driver_DAC_Private.h
+ * @brief DAC CMSIS-Driver private interface.
+ */
+/**
+ * @file Driver_I2C.c
+ * @brief I2C CMSIS-Driver implementation.
+ */
+/**
+ * @file Driver_I2C_Private.h
+ * @brief I2C CMSIS-Driver private interface.
+ */
+/**
+ * @file Driver_LPI2C.c
+ * @brief Low-power I2C CMSIS-Driver implementation.
+ */
+/**
+ * @file Driver_LPI2C_Private.h
+ * @brief Low-power I2C CMSIS-Driver private interface.
+ */
+/**
+ * @file Driver_USART.c
+ * @brief USART CMSIS-Driver implementation.
+ */
+/**
+ * @file Driver_USART_Private.h
+ * @brief USART CMSIS-Driver private interface.
+ */
+/**
+ * @file OV5675_camera_sensor.c
+ * @brief OV5675 camera sensor driver.
+ */
+/**
+ * @file adc.h
+ * @brief ADC implementation interface.
+ */
+/**
+ * @file cmp.h
+ * @brief Comparator implementation interface.
+ */
+/**
+ * @file crc.h
+ * @brief CRC implementation interface.
+ */
+/**
+ * @file dac.h
+ * @brief DAC implementation interface.
+ */
+/**
+ * @file i2c.h
+ * @brief I2C implementation interface.
+ */
+/**
+ * @file lpi2c.h
+ * @brief Low-power I2C implementation interface.
+ */
+/**
+ * @file pdm.h
+ * @brief PDM microphone implementation interface.
+ */
+/**
+ * @file sys_ctrl_adc.h
+ * @brief ADC clock and reset control.
+ */
+/**
+ * @file sys_ctrl_analog.h
+ * @brief Analog clock and reset control.
+ */
+/**
+ * @file sys_ctrl_cmp.h
+ * @brief Comparator clock and reset control.
+ */
+/**
+ * @file uart.h
+ * @brief UART implementation interface.
+ */
+/**
+ * @file adc.c
+ * @brief ADC implementation.
+ */
+/**
+ * @file cmp.c
+ * @brief Comparator implementation.
+ */
+/**
+ * @file crc.c
+ * @brief CRC implementation.
+ */
+/**
+ * @file i2c.c
+ * @brief I2C implementation.
+ */
+/**
+ * @file lpi2c.c
+ * @brief Low-power I2C implementation.
+ */
+/**
+ * @file pdm.c
+ * @brief PDM microphone implementation.
+ */
+/**
+ * @file uart.c
+ * @brief UART implementation.
+ */

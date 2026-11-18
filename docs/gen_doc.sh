@@ -20,5 +20,10 @@ fi
 echo "Running Doxygen..."
 doxygen "$DOXYFILE"
 
-echo "Documentation generated in the output directory specified in Doxyfile."
+# The project node and the main page both use index.html. Doxygen writes both
+# paths, and the browser keeps the last one. The empty path opens only the
+# outer node, so the guide chapters stay collapsed. Keep the [0] path.
+sed -i '/"index.html":\[\],/d' docs/html/navtreeindex*.js
+
+echo "Documentation generated. Open docs/html/index.html in a browser."
 
