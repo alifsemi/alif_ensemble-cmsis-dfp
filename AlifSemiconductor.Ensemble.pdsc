@@ -3197,6 +3197,11 @@
       <require Cclass="Device" Cgroup="SOC Peripherals" Csub="GPIO"/>
       <require Cclass="Device" Cgroup="SOC Peripherals" Csub="MIPI CSI2"/>
     </condition>
+    <condition id="Camera Sensor OG0TC1B">
+      <description>OG0TC1B camera sensor is supported on AE822FA0E5597</description>
+      <require condition="SoC AE822FA0E5597"/>
+      <require condition="Camera Sensor Driver"/>
+    </condition>
     <condition id="SE SERVICES MHU">
       <description>Requirement SE SERVICES MHU </description>
       <require condition="Ensemble"/>
@@ -3442,7 +3447,7 @@
         <!-- AE822FA0E5597 specific files -->
         <file category="include" name="Device/soc/AE822FA0E5597/include/" condition="SoC AE822FA0E5597"/>
         <file category="header" name="Device/soc/AE822FA0E5597/config/app_mem_regions.h" version="3.0.0"  attr="config" condition="SoC AE822FA0E5597"/>
-        <file category="header" name="Device/soc/AE822FA0E5597/rte/RTE_Device.h"         version="2.6.3"  attr="config" condition="SoC AE822FA0E5597"/>
+        <file category="header" name="Device/soc/AE822FA0E5597/rte/RTE_Device.h"         version="2.6.4"  attr="config" condition="SoC AE822FA0E5597"/>
         <file category="include" name="Device/soc/AE822FA0E5597/include/rtss_hp/" condition="SoC AE822FA0E5597 M55_HP"/>
         <file category="include" name="Device/soc/AE822FA0E5597/include/rtss_he/" condition="SoC AE822FA0E5597 M55_HE"/>
 
@@ -4139,6 +4144,16 @@
       <files>
         <file category="source" name="components/Source/arx3A0_camera_sensor.c"/>
         <file category="source" name="Alif_CMSIS/Source/arx3a0_isp_param.c"/>
+      </files>
+    </component>
+
+    <component Cclass="BSP" Cgroup="External peripherals" Csub="CAMERA Sensor OG0TC1B" Cversion="2.2.0" condition="Camera Sensor OG0TC1B">
+      <description>CAMERA Sensor Driver for OG0TC1B</description>
+      <RTE_Components_h>  <!-- the following content goes into file 'RTE_Components.h' -->
+        #define RTE_Drivers_CAMERA_SENSOR_OG0TC1B           /* Driver CAMERA Sensor */
+      </RTE_Components_h>
+      <files>
+        <file category="source" name="components/Source/og0tc1b_camera_sensor.c"/>
       </files>
     </component>
 
