@@ -896,6 +896,26 @@
 // <6=> PIN6 <7=> PIN7
 #define BOARD_CAMERA_POWER_GPIO_PIN                     5
 
+// <o> "I2C1_SDA_A" GPIO port number <0=> GPIO0 <1=> GPIO1 <2=> GPIO2 <3=> GPIO3 <4=> GPIO4 <5=>
+// GPIO5 <6=> GPIO6 <7=> GPIO7 <8=> GPIO8 <9=> GPIO9 <10=> GPIO10 <11=> GPIO11 <12=> GPIO12 <13=>
+// GPIO13 <14=> GPIO14 <15=> LPGPIO
+#define BOARD_CAMERA_I2C_SDA_GPIO_PORT                  1
+// <o> "I2C1_SDA_A" GPIO pin number <0=> PIN0 <1=> PIN1 <2=> PIN2 <3=> PIN3 <4=> PIN4 <5=> PIN5 <6=>
+// PIN6 <7=> PIN7
+#define BOARD_CAMERA_I2C_SDA_GPIO_PIN                   4
+// <o> "I2C1_SDA_A" GPIO pin alternate function <0-7>
+#define BOARD_CAMERA_I2C_SDA_ALTERNATE_FUNCTION         4
+
+// <o> "I2C1_SCL_A" GPIO port number <0=> GPIO0 <1=> GPIO1 <2=> GPIO2 <3=> GPIO3 <4=> GPIO4 <5=>
+// GPIO5 <6=> GPIO6 <7=> GPIO7 <8=> GPIO8 <9=> GPIO9 <10=> GPIO10 <11=> GPIO11 <12=> GPIO12 <13=>
+// GPIO13 <14=> GPIO14 <15=> LPGPIO
+#define BOARD_CAMERA_I2C_SCL_GPIO_PORT                  1
+// <o> "I2C1_SCL_A" GPIO pin number <0=> PIN0 <1=> PIN1 <2=> PIN2 <3=> PIN3 <4=> PIN4 <5=> PIN5 <6=>
+// PIN6 <7=> PIN7
+#define BOARD_CAMERA_I2C_SCL_GPIO_PIN                   5
+// <o> "I2C1_SCL_A" GPIO pin alternate function <0-7>
+#define BOARD_CAMERA_I2C_SCL_ALTERNATE_FUNCTION         4
+
 // <o> "LPCAM_HSYNC_C" GPIO port number <0=> GPIO0 <1=> GPIO1 <2=> GPIO2 <3=> GPIO3 <4=> GPIO4 <5=>
 // GPIO5 <6=> GPIO6 <7=> GPIO7 <8=> GPIO8 <9=> GPIO9 <15=> LPGPIO
 #define BOARD_LPCAM_HSYNC_GPIO_PORT                     8
