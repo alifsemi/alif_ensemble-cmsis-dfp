@@ -252,7 +252,13 @@ static SDHC_STATUS sdhc_set_clk_freq(sd_handle_t *pHsd, uint32_t clk_freq)
 
     /*
      * Pick the CLK_CTRL divider for the requested card clock.
-     * Base clock read from capabilities register, default 50MHz
+     * Divider is 10-bit (SDHC_MAX_DIVIDER max),
+     * split across FREQ_SEL and UPPER_FREQ_SEL.
+     * Divider values are determined through practical observations.
+     * Do not use the CLK_CTRL_R reg's FREQ_SEL field with the 1/(2N) formula and
+     * the CAPABILITIES1_R reg's BASE_CLK_FREQ field for clock frequency calculation.
+     * These fields are incorrect on SoCs and do not reflect
+     * the actual hardware clock behavior.
      */
     switch (clk_freq) {
     case SDMMC_CLK_100_MHZ:
