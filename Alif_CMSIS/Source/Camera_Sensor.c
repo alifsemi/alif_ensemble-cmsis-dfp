@@ -17,6 +17,11 @@
  * @brief    Camera Sensors instance fetch helper and I2C mux GPIO.
  ******************************************************************************/
 
+#include "RTE_Device.h"
+
+/* Built only when the CPI controller is enabled. */
+#if defined(RTE_CPI) && (RTE_CPI)
+
 #include "stddef.h"
 #include "Camera_Sensor.h"
 #include "Driver_Common.h"
@@ -70,7 +75,7 @@ CAMERA_SENSOR_DEVICE *Camera_Sensor_Get(uint8_t instance)
     }
 }
 
-#if defined(CSI) && defined(BOARD_CAMERA_I2C_MUX_GPIO_PORT) && \
+#if defined(RTE_MIPI_CSI2) && (RTE_MIPI_CSI2) && defined(BOARD_CAMERA_I2C_MUX_GPIO_PORT) && \
     defined(BOARD_CAMERA_I2C_MUX_GPIO_PIN)
 extern ARM_DRIVER_GPIO ARM_Driver_GPIO_(BOARD_CAMERA_I2C_MUX_GPIO_PORT);
 static ARM_DRIVER_GPIO *GPIO_Driver_SWITCH_CAM =
@@ -196,3 +201,5 @@ void Camera_Sensor_I2C_Mux_Uninitialize(void)
 {
 }
 #endif
+
+#endif /* RTE_CPI */
