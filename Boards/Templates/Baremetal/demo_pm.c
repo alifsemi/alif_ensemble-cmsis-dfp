@@ -34,6 +34,7 @@
 #include "se_services_port.h"
 #include "clock_runtime.h"
 #include "app_utils.h"
+#include "sys_clocks.h"
 
 #if defined(RTE_CMSIS_Compiler_STDOUT) || defined(RTE_CMSIS_Compiler_STDIN)
 #include "retarget_init.h"
@@ -585,6 +586,14 @@ int main(void)
 
     /* Update the system clock information */
     system_update_clock_values();
+
+#if SOC_FEAT_FORCE_ENABLE_SYSTEM_CLOCKS
+    /* Bypass clock gating */
+    enable_force_peripheral_functional_clk();
+
+    /* Bypass clock gating */
+    enable_force_apb_interface_clk();
+#endif
 
     /* Log Retargeting Initialization */
 
