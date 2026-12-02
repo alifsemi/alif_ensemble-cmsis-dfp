@@ -51,6 +51,16 @@ typedef union _DMA_DRV_STATUS {
 typedef struct _DMA_HANDLE_STATE {
     uint8_t in_use;
     uint8_t handle_epoch;
+    uint8_t active;
+    uint8_t channel_num;
+    uint8_t swap_size;
+    uint8_t swap_size_valid;
+    uint8_t snapshot_valid;
+    uint8_t reserved;
+    uint32_t channel_flags;
+    uint32_t snapshot_count;
+    int32_t  snapshot_status;
+    void    *user_mcode;
 } DMA_HANDLE_STATE;
 
 typedef struct _DMA_RESOURCES {
