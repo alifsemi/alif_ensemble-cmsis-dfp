@@ -48,9 +48,15 @@ typedef union _DMA_DRV_STATUS {
     ARM_DMA_STATUS status_b; /*!< DMA Driver status bits */
 } DMA_DRV_STATUS;
 
+typedef struct _DMA_HANDLE_STATE {
+    uint8_t in_use;
+    uint8_t handle_epoch;
+} DMA_HANDLE_STATE;
+
 typedef struct _DMA_RESOURCES {
     DMA_Type             *regs;                     /*!< DMA register map               */
     ARM_DMA_SignalEvent_t cb_event[DMA_MAX_EVENTS]; /*!< DMA Application Event Callback */
+    DMA_HANDLE_STATE      handle_state[DMA_MAX_EVENTS]; /*!< DMA Handle state table  */
     dma_config_info_t     cfg;                      /*!< DMA Controller configuration   */
     DMA_SECURE_STATE      ns_iface;                 /*!< DMA interface to be used       */
     DMA_DRV_STATUS        drv_status;               /*!< DMA Driver Status              */

@@ -91,6 +91,60 @@ static DMA_RESOURCES DMALOCAL = {
 #endif
 
 /**
+ * \fn          void DMA_HandleStateInit(DMA_RESOURCES *DMA)
+ * \brief       Initialize DMA handle state table
+ * \param[in]   DMA  Pointer to DMA resources
+ * \return      None
+ */
+static void DMA_HandleStateInit(DMA_RESOURCES *DMA)
+{
+    uint8_t count;
+
+    for (count = 0; count < DMA_MAX_EVENTS; count++) {
+        DMA->handle_state[count].in_use       = 0U;
+        DMA->handle_state[count].handle_epoch = 0U;
+    }
+}
+
+/**
+ * \fn          void DMA_HandleStateMarkAllocate(DMA_RESOURCES *DMA,
+ *                                               uint8_t        event_index)
+ * \brief       Mark handle state on allocate
+ * \param[in]   DMA         Pointer to DMA resources
+ * \param[in]   event_index DMA event index
+ * \return      None
+ */
+static void DMA_HandleStateMarkAllocate(DMA_RESOURCES *DMA, uint8_t event_index)
+{
+    DMA_HANDLE_STATE *state = &DMA->handle_state[event_index];
+
+    state->in_use           = 1U;
+    state->handle_epoch++;
+    if (state->handle_epoch == 0U) {
+        state->handle_epoch = 1U;
+    }
+}
+
+/**
+ * \fn          void DMA_HandleStateMarkDeAllocate(DMA_RESOURCES *DMA,
+ *                                                 uint8_t        event_index)
+ * \brief       Mark handle state on deallocate
+ * \param[in]   DMA         Pointer to DMA resources
+ * \param[in]   event_index DMA event index
+ * \return      None
+ */
+static void DMA_HandleStateMarkDeAllocate(DMA_RESOURCES *DMA, uint8_t event_index)
+{
+    DMA_HANDLE_STATE *state = &DMA->handle_state[event_index];
+
+    state->in_use           = 0U;
+    state->handle_epoch++;
+    if (state->handle_epoch == 0U) {
+        state->handle_epoch = 1U;
+    }
+}
+
+/**
   \fn          ARM_DRIVER_VERSION DMA_GetVersion(void)
   \brief       Get DMA driver version.
   \return      \ref ARM_DRIVER_VERSION
@@ -332,6 +386,7 @@ __STATIC_INLINE int32_t DMA_DeAllocate(DMA_Handle_Type *handle, DMA_RESOURCES *D
 
     dma_release_event(dma_cfg, event_index);
     dma_release_channel(dma_cfg, channel_num);
+    DMA_HandleStateMarkDeAllocate(DMA, channel_num);
 
     *handle = -1;
     __enable_irq();
@@ -725,6 +780,7 @@ static int32_t DMA_Allocate(DMA_Handle_Type *handle, DMA_RESOURCES *DMA)
 
     /* Set the Channel Descriptor Defaults */
     DMA_InitDescDefaults(channel_num, DMA);
+    DMA_HandleStateMarkAllocate(DMA, channel_num);
 
     __enable_irq();
 
@@ -751,6 +807,7 @@ static int32_t DMA_Initialize(DMA_RESOURCES *DMA)
     for (count = 0; count < DMA_MAX_EVENTS; count++) {
         DMA->cb_event[count] = (void *) 0;
     }
+    DMA_HandleStateInit(DMA);
 
     dma_reset_all_events(dma_cfg);
     dma_reset_all_channels(dma_cfg);
