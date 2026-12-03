@@ -115,7 +115,7 @@ __STATIC_INLINE int32_t I3C_DMA_PowerControl(ARM_POWER_STATE        state,
 
 /**
   \fn          int32_t I3C_DMA_Allocate(DMA_PERIPHERAL_CONFIG *dma_periph)
-  \brief       Allocate a channel for I3C
+  \brief       Allocate a DMA handle for I3C
   \param[in]   dma_periph  Pointer to DMA resources
   \return      \ref        execution_status
 */
@@ -129,16 +129,6 @@ __STATIC_INLINE int32_t I3C_DMA_Allocate(DMA_PERIPHERAL_CONFIG *dma_periph)
     if (status) {
         return ARM_DRIVER_ERROR;
     }
-
-    /* Enable the channel in the Event Router */
-    evtrtr_enable_dma_channel(dma_periph->evtrtr_cfg.instance,
-                              dma_periph->evtrtr_cfg.channel,
-                              dma_periph->evtrtr_cfg.group,
-                              DMA_ACK_COMPLETION_PERIPHERAL);
-
-    evtrtr_enable_dma_handshake(dma_periph->evtrtr_cfg.instance,
-                                dma_periph->evtrtr_cfg.channel,
-                                dma_periph->evtrtr_cfg.group);
 
     return ARM_DRIVER_OK;
 }
@@ -182,13 +172,33 @@ __STATIC_INLINE int32_t I3C_DMA_Start(DMA_PERIPHERAL_CONFIG *dma_periph, ARM_DMA
 {
     int32_t         status;
     ARM_DRIVER_DMA *dma_drv = dma_periph->dma_drv;
+    uint32_t        primask;
+
+    primask = __get_PRIMASK();
+    __disable_irq();
+
+    evtrtr_enable_dma_channel(dma_periph->evtrtr_cfg.instance,
+                              dma_periph->evtrtr_cfg.channel,
+                              dma_periph->evtrtr_cfg.group,
+                              DMA_ACK_COMPLETION_PERIPHERAL);
+
+    evtrtr_enable_dma_handshake(dma_periph->evtrtr_cfg.instance,
+                                dma_periph->evtrtr_cfg.channel,
+                                dma_periph->evtrtr_cfg.group);
 
     /* Start transfer */
     status                  = dma_drv->Start(&dma_periph->dma_handle, dma_params);
     if (status) {
+        evtrtr_disable_dma_channel(dma_periph->evtrtr_cfg.instance,
+                                   dma_periph->evtrtr_cfg.channel);
+        evtrtr_disable_dma_handshake(dma_periph->evtrtr_cfg.instance,
+                                     dma_periph->evtrtr_cfg.channel,
+                                     dma_periph->evtrtr_cfg.group);
+        __set_PRIMASK(primask);
         return ARM_DRIVER_ERROR;
     }
 
+    __set_PRIMASK(primask);
     return ARM_DRIVER_OK;
 }
 
@@ -2625,12 +2635,12 @@ static int32_t I3Cx_PowerControl(I3C_RESOURCES *i3c, ARM_POWER_STATE state)
             /* Disable i3c DMA */
             i3c_dma_disable(i3c->regs);
 
-            /* Deallocate DMA channel for Tx */
+            /* Deallocate DMA handle for Tx */
             if (I3C_DMA_DeAllocate(&i3c->dma_cfg->dma_tx)) {
                 return ARM_DRIVER_ERROR;
             }
 
-            /* Deallocate DMA channel for Rx */
+            /* Deallocate DMA handle for Rx */
             if (I3C_DMA_DeAllocate(&i3c->dma_cfg->dma_rx)) {
                 return ARM_DRIVER_ERROR;
             }
@@ -2713,13 +2723,13 @@ static int32_t I3Cx_PowerControl(I3C_RESOURCES *i3c, ARM_POWER_STATE state)
         }
 
         if (state == ARM_POWER_FULL) {
-            /* Try to allocate a DMA channel for TX */
+            /* Try to allocate a DMA handle for TX */
             if (I3C_DMA_Allocate(&i3c->dma_cfg->dma_tx)) {
                 i3c->state.powered = 0;
                 return ARM_DRIVER_ERROR;
             }
 
-            /* Try to allocate a DMA channel for RX */
+            /* Try to allocate a DMA handle for RX */
             if (I3C_DMA_Allocate(&i3c->dma_cfg->dma_rx)) {
                 i3c->state.powered = 0;
                 return ARM_DRIVER_ERROR;

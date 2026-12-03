@@ -74,10 +74,9 @@ __STATIC_INLINE int32_t ADC_DMA_PowerControl(ARM_POWER_STATE        state,
 
 /*
  * @func         : int32_t ADC_DMA_Allocate(DMA_PERIPHERAL_CONFIG *dma_periph)
- * @brief        : Allocate a DMA channel and wire the event-router
- *                 request/ack + handshake lines.
+ * @brief        : Allocate a DMA handle for the RX channel.
  * @parameter    : dma_periph : pointer to DMA_PERIPHERAL_CONFIG for the RX channel
- * @return       : ARM_DRIVER_OK    : channel allocated and evtrtr configured
+ * @return       : ARM_DRIVER_OK    : handle allocated successfully
  *                 ARM_DRIVER_ERROR : DMA driver Allocate reported failure
  */
 __STATIC_INLINE int32_t ADC_DMA_Allocate(DMA_PERIPHERAL_CONFIG *dma_periph)
@@ -85,19 +84,12 @@ __STATIC_INLINE int32_t ADC_DMA_Allocate(DMA_PERIPHERAL_CONFIG *dma_periph)
     if (dma_periph->dma_drv->Allocate(&dma_periph->dma_handle)) {
         return ARM_DRIVER_ERROR;
     }
-    evtrtr_enable_dma_channel(dma_periph->evtrtr_cfg.instance,
-                              dma_periph->evtrtr_cfg.channel,
-                              dma_periph->evtrtr_cfg.group,
-                              DMA_ACK_COMPLETION_PERIPHERAL);
-    evtrtr_enable_dma_handshake(dma_periph->evtrtr_cfg.instance,
-                                dma_periph->evtrtr_cfg.channel,
-                                dma_periph->evtrtr_cfg.group);
     return ARM_DRIVER_OK;
 }
 
 /*
  * @func         : int32_t ADC_DMA_DeAllocate(DMA_PERIPHERAL_CONFIG *dma_periph)
- * @brief        : Deallocate the DMA channel and event-router wiring
+ * @brief        : Deallocate the DMA handle and event-router wiring
  *                 previously set up by ADC_DMA_Allocate.
  * @parameter    : dma_periph : pointer to DMA_PERIPHERAL_CONFIG for the RX channel
  * @return       : ARM_DRIVER_OK    : channel released and evtrtr disabled
@@ -138,18 +130,40 @@ __STATIC_INLINE int32_t ADC_DMA_Usermcode(DMA_PERIPHERAL_CONFIG *dma_periph,
 /*
  * @func         : int32_t ADC_DMA_Start(DMA_PERIPHERAL_CONFIG *dma_periph,
  *                                       ARM_DMA_PARAMS *dma_params)
- * @brief        : Start the DMA transfer described by dma_params.
+ * @brief        : Configure Event Router and start the DMA transfer.
  * @parameter[1] : dma_periph : pointer to DMA_PERIPHERAL_CONFIG for the RX channel
  * @parameter[2] : dma_params : pointer to ARM_DMA_PARAMS describing the transfer
  * @return       : ARM_DRIVER_OK    : transfer started
- *                 ARM_DRIVER_ERROR : DMA driver Start reported failure
+ *                 ARM_DRIVER_ERROR : DMA Start failed or Event Router rolled back
  */
 __STATIC_INLINE int32_t ADC_DMA_Start(DMA_PERIPHERAL_CONFIG *dma_periph,
                                       ARM_DMA_PARAMS        *dma_params)
 {
-    return dma_periph->dma_drv->Start(&dma_periph->dma_handle, dma_params)
-             ? ARM_DRIVER_ERROR
-             : ARM_DRIVER_OK;
+    uint32_t primask;
+
+    primask = __get_PRIMASK();
+    __disable_irq();
+
+    evtrtr_enable_dma_channel(dma_periph->evtrtr_cfg.instance,
+                              dma_periph->evtrtr_cfg.channel,
+                              dma_periph->evtrtr_cfg.group,
+                              DMA_ACK_COMPLETION_PERIPHERAL);
+    evtrtr_enable_dma_handshake(dma_periph->evtrtr_cfg.instance,
+                                dma_periph->evtrtr_cfg.channel,
+                                dma_periph->evtrtr_cfg.group);
+
+    if (dma_periph->dma_drv->Start(&dma_periph->dma_handle, dma_params)) {
+        evtrtr_disable_dma_channel(dma_periph->evtrtr_cfg.instance,
+                                   dma_periph->evtrtr_cfg.channel);
+        evtrtr_disable_dma_handshake(dma_periph->evtrtr_cfg.instance,
+                                     dma_periph->evtrtr_cfg.channel,
+                                     dma_periph->evtrtr_cfg.group);
+        __set_PRIMASK(primask);
+        return ARM_DRIVER_ERROR;
+    }
+
+    __set_PRIMASK(primask);
+    return ARM_DRIVER_OK;
 }
 
 /*

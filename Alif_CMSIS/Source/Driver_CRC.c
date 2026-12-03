@@ -180,7 +180,7 @@ __STATIC_INLINE int32_t CRC_DMA_PowerControl(ARM_POWER_STATE        state,
 
 /**
   \fn          int32_t CRC_DMA_Allocate(DMA_PERIPHERAL_CONFIG *dma_periph)
-  \brief       Allocate a channel for I2S
+  \brief       Allocate a DMA handle for CRC
   \param[in]   dma_periph  Pointer to DMA resources
   \return      \ref        execution_status
 */
@@ -206,7 +206,7 @@ __STATIC_INLINE int32_t CRC_DMA_Allocate(DMA_PERIPHERAL_CONFIG *dma_periph)
 
 /**
   \fn          int32_t CRC_DMA_DeAllocate(DMA_PERIPHERAL_CONFIG *dma_periph)
-  \brief       De-allocate channel of CRC
+  \brief       De-allocate DMA handle of CRC
   \param[in]   dma_periph  Pointer to DMA resources
   \return      \ref        execution_status
 */
@@ -280,7 +280,7 @@ static void CRC_DMACallback(uint32_t event, int8_t peri_num, CRC_RESOURCES *CRC)
     (void) peri_num;
     CRC->dma_event = event;
 
-    /* Deallocate the DMA channel */
+    /* Deallocate the DMA handle */
     CRC_DMA_DeAllocate(&CRC->dma_cfg);
 
     /* Transfer Completed */
@@ -328,7 +328,7 @@ static int32_t CRC_DMA_Copy(const void *data_in, uint32_t data_len, uint8_t algo
     ARM_DMA_PARAMS params;
     int32_t        ret;
 
-    /* Deallocate the DMA channel */
+    /* Allocate the DMA handle */
     if (CRC_DMA_Allocate(&CRC->dma_cfg)) {
         return ARM_DRIVER_ERROR;
     }

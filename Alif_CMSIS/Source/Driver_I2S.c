@@ -210,7 +210,7 @@ __STATIC_INLINE int32_t I2S_DMA_PowerControl(ARM_POWER_STATE        state,
 
 /**
   \fn          int32_t I2S_DMA_Allocate(DMA_PERIPHERAL_CONFIG *dma_periph)
-  \brief       Allocate a channel for I2S
+  \brief       Allocate a DMA handle for I2S
   \param[in]   dma_periph  Pointer to DMA resources
   \return      \ref        execution_status
 */
@@ -224,16 +224,6 @@ __STATIC_INLINE int32_t I2S_DMA_Allocate(DMA_PERIPHERAL_CONFIG *dma_periph)
     if (status) {
         return ARM_DRIVER_ERROR;
     }
-
-    /* Enable the channel in the Event Router */
-    evtrtr_enable_dma_channel(dma_periph->evtrtr_cfg.instance,
-                              dma_periph->evtrtr_cfg.channel,
-                              dma_periph->evtrtr_cfg.group,
-                              DMA_ACK_COMPLETION_PERIPHERAL);
-
-    evtrtr_enable_dma_handshake(dma_periph->evtrtr_cfg.instance,
-                                dma_periph->evtrtr_cfg.channel,
-                                dma_periph->evtrtr_cfg.group);
 
     return ARM_DRIVER_OK;
 }
@@ -319,13 +309,33 @@ __STATIC_INLINE int32_t I2S_DMA_Start(DMA_PERIPHERAL_CONFIG *dma_periph, ARM_DMA
 {
     int32_t         status;
     ARM_DRIVER_DMA *dma_drv = dma_periph->dma_drv;
+    uint32_t        primask;
+
+    primask = __get_PRIMASK();
+    __disable_irq();
+
+    evtrtr_enable_dma_channel(dma_periph->evtrtr_cfg.instance,
+                              dma_periph->evtrtr_cfg.channel,
+                              dma_periph->evtrtr_cfg.group,
+                              DMA_ACK_COMPLETION_PERIPHERAL);
+
+    evtrtr_enable_dma_handshake(dma_periph->evtrtr_cfg.instance,
+                                dma_periph->evtrtr_cfg.channel,
+                                dma_periph->evtrtr_cfg.group);
 
     /* Start transfer */
     status                  = dma_drv->Start(&dma_periph->dma_handle, dma_params);
     if (status) {
+        evtrtr_disable_dma_channel(dma_periph->evtrtr_cfg.instance,
+                                   dma_periph->evtrtr_cfg.channel);
+        evtrtr_disable_dma_handshake(dma_periph->evtrtr_cfg.instance,
+                                     dma_periph->evtrtr_cfg.channel,
+                                     dma_periph->evtrtr_cfg.group);
+        __set_PRIMASK(primask);
         return ARM_DRIVER_ERROR;
     }
 
+    __set_PRIMASK(primask);
     return ARM_DRIVER_OK;
 }
 
@@ -946,7 +956,7 @@ static int32_t I2S_Control(uint32_t control, uint32_t arg1, uint32_t arg2, I2S_R
 #if I2S_DMA_ENABLE
             /* Check if DMA is enabled for this */
             if (I2S_RES->cfg->dma_enable) {
-                /* Try to allocate a DMA channel */
+                /* Try to allocate a DMA handle */
                 if (I2S_DMA_Allocate(&I2S_RES->dma_cfg->dma_tx)) {
                     return ARM_DRIVER_ERROR;
                 }
@@ -968,7 +978,7 @@ static int32_t I2S_Control(uint32_t control, uint32_t arg1, uint32_t arg2, I2S_R
                 /* Disable the DMA interface of I2S */
                 i2s_tx_dma_disable(I2S_RES->regs);
 
-                /* Deallocate DMA channel */
+                /* Deallocate DMA handle */
                 if (I2S_DMA_DeAllocate(&I2S_RES->dma_cfg->dma_tx) == ARM_DRIVER_ERROR) {
                     return ARM_DRIVER_ERROR;
                 }
@@ -1016,7 +1026,7 @@ static int32_t I2S_Control(uint32_t control, uint32_t arg1, uint32_t arg2, I2S_R
 #if I2S_DMA_ENABLE
             /* Check if DMA is enabled for this */
             if (I2S_RES->cfg->dma_enable) {
-                /* Try to allocate a DMA channel */
+                /* Try to allocate a DMA handle */
                 if (I2S_DMA_Allocate(&I2S_RES->dma_cfg->dma_rx)) {
                     return ARM_DRIVER_ERROR;
                 }
@@ -1038,7 +1048,7 @@ static int32_t I2S_Control(uint32_t control, uint32_t arg1, uint32_t arg2, I2S_R
                 /* Disable the DMA interface of I2S */
                 i2s_rx_dma_disable(I2S_RES->regs);
 
-                /* Deallocate DMA channel */
+                /* Deallocate DMA handle */
                 if (I2S_DMA_DeAllocate(&I2S_RES->dma_cfg->dma_rx)) {
                     return ARM_DRIVER_ERROR;
                 }

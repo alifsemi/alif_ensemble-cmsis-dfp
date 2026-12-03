@@ -163,7 +163,7 @@ __STATIC_INLINE int32_t I2C_DMA_PowerControl(ARM_POWER_STATE        state,
 }
 
 /**
- * @brief   Allocate a channel for I2C
+ * @brief   Allocate a DMA handle for I2C
  * @param   dma_periph : Pointer to DMA resources
  * @retval  execution_status
  */
@@ -177,16 +177,6 @@ __STATIC_INLINE int32_t I2C_DMA_Allocate(DMA_PERIPHERAL_CONFIG *dma_periph)
     if (status) {
         return ARM_DRIVER_ERROR;
     }
-
-    /* Enable the channel in the Event Router */
-    evtrtr_enable_dma_channel(dma_periph->evtrtr_cfg.instance,
-                              dma_periph->evtrtr_cfg.channel,
-                              dma_periph->evtrtr_cfg.group,
-                              DMA_ACK_COMPLETION_PERIPHERAL);
-
-    evtrtr_enable_dma_handshake(dma_periph->evtrtr_cfg.instance,
-                                dma_periph->evtrtr_cfg.channel,
-                                dma_periph->evtrtr_cfg.group);
 
     return ARM_DRIVER_OK;
 }
@@ -227,13 +217,33 @@ __STATIC_INLINE int32_t I2C_DMA_Start(DMA_PERIPHERAL_CONFIG *dma_periph, ARM_DMA
 {
     int32_t         status;
     ARM_DRIVER_DMA *dma_drv = dma_periph->dma_drv;
+    uint32_t        primask;
+
+    primask = __get_PRIMASK();
+    __disable_irq();
+
+    evtrtr_enable_dma_channel(dma_periph->evtrtr_cfg.instance,
+                              dma_periph->evtrtr_cfg.channel,
+                              dma_periph->evtrtr_cfg.group,
+                              DMA_ACK_COMPLETION_PERIPHERAL);
+
+    evtrtr_enable_dma_handshake(dma_periph->evtrtr_cfg.instance,
+                                dma_periph->evtrtr_cfg.channel,
+                                dma_periph->evtrtr_cfg.group);
 
     /* Start transfer */
     status                  = dma_drv->Start(&dma_periph->dma_handle, dma_params);
     if (status) {
+        evtrtr_disable_dma_channel(dma_periph->evtrtr_cfg.instance,
+                                   dma_periph->evtrtr_cfg.channel);
+        evtrtr_disable_dma_handshake(dma_periph->evtrtr_cfg.instance,
+                                     dma_periph->evtrtr_cfg.channel,
+                                     dma_periph->evtrtr_cfg.group);
+        __set_PRIMASK(primask);
         return ARM_DRIVER_ERROR;
     }
 
+    __set_PRIMASK(primask);
     return ARM_DRIVER_OK;
 }
 
@@ -829,12 +839,12 @@ static int32_t ARM_I2C_PowerControl(ARM_POWER_STATE state, I2C_RESOURCES *I2C)
                 return ARM_DRIVER_ERROR;
             }
 
-            /* Allocate DMA Tx channel */
+            /* Allocate DMA Tx handle */
             if (I2C_DMA_Allocate(&I2C->dma_cfg->dma_tx) == ARM_DRIVER_ERROR) {
                 return ARM_DRIVER_ERROR;
             }
 
-            /* Allocate DMA Rx channel */
+            /* Allocate DMA Rx handle */
             if (I2C_DMA_Allocate(&I2C->dma_cfg->dma_rx) == ARM_DRIVER_ERROR) {
                 return ARM_DRIVER_ERROR;
             }
@@ -851,12 +861,12 @@ static int32_t ARM_I2C_PowerControl(ARM_POWER_STATE state, I2C_RESOURCES *I2C)
             i2c_disable_tx_dma(I2C->regs);
             i2c_disable_rx_dma(I2C->regs);
 
-            /* Deallocate DMA Tx channel */
+            /* Deallocate DMA Tx handle */
             if (I2C_DMA_DeAllocate(&I2C->dma_cfg->dma_tx) == ARM_DRIVER_ERROR) {
                 return ARM_DRIVER_ERROR;
             }
 
-            /* Deallocate DMA Rx channel */
+            /* Deallocate DMA Rx handle */
             if (I2C_DMA_DeAllocate(&I2C->dma_cfg->dma_rx) == ARM_DRIVER_ERROR) {
                 return ARM_DRIVER_ERROR;
             }
