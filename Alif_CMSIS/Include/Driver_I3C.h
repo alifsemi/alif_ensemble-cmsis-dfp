@@ -86,7 +86,6 @@ extern "C" {
 #define I3C_SLAVE_NACK_RETRY_COUNT_Msk (3U << I3C_SLAVE_NACK_RETRY_COUNT_Pos)
 #define I3C_SLAVE_NACK_RETRY_COUNT(x)                                                              \
     ((x << I3C_SLAVE_NACK_RETRY_COUNT_Pos) & I3C_SLAVE_NACK_RETRY_COUNT_Msk)  ///< x: 0-3
-#define I3C_SLAVE_ADDR(x)                       (x & (0x7FU))
 
 /* I3C Control arguments: For Bus Reset arguments */
 #define I3C_BUS_RESET_SCL_LOW_TIMEOUT_COUNT_Pos 8U
