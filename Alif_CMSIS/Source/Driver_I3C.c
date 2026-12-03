@@ -199,6 +199,9 @@ __STATIC_INLINE int32_t I3C_DMA_Start(DMA_PERIPHERAL_CONFIG *dma_periph, ARM_DMA
                                      dma_periph->evtrtr_cfg.channel,
                                      dma_periph->evtrtr_cfg.group);
         __set_PRIMASK(primask);
+        if (status == ARM_DRIVER_ERROR_BUSY) {
+            return ARM_DRIVER_ERROR_BUSY;
+        }
         return ARM_DRIVER_ERROR;
     }
 
@@ -701,7 +704,7 @@ static int32_t I3C_DMA_Start_TX(I3C_RESOURCES *i3c, const void *src_addr, uint32
 
     status = I3C_DMA_Start(&i3c->dma_cfg->dma_tx, &dma_params);
     if (status) {
-        return ARM_DRIVER_ERROR;
+        return status;
     }
 
     return ARM_DRIVER_OK;
@@ -746,7 +749,7 @@ static int32_t I3C_DMA_Start_RX(I3C_RESOURCES *i3c, void *dst_addr, uint32_t len
 
     status = I3C_DMA_Start(&i3c->dma_cfg->dma_rx, &dma_params);
     if (status) {
-        return ARM_DRIVER_ERROR;
+        return status;
     }
 
     return ARM_DRIVER_OK;
@@ -1707,7 +1710,7 @@ static int I3Cx_MasterTransmit(I3C_RESOURCES *i3c, uint8_t addr, const uint8_t *
                 i3c->xfer.tx_cur_cnt        = 0;
                 i3c->xfer.tx_len            = 0;
                 i3c->status.tx_busy         = 0;
-                return ARM_DRIVER_ERROR;
+                return ret;
             }
             i3c_setup_tx(i3c->regs, &i3c->xfer, 0);
         } else
@@ -1812,7 +1815,7 @@ static int I3Cx_MasterReceive(I3C_RESOURCES *i3c, uint8_t addr, uint8_t *data, u
                 i3c->xfer.rx_cur_cnt        = 0;
                 i3c->xfer.rx_len            = 0;
                 i3c->status.rx_busy         = 0;
-                return ARM_DRIVER_ERROR;
+                return ret;
             }
             i3c_setup_rx(i3c->regs, 0);
         } else
@@ -1904,7 +1907,7 @@ static int I3Cx_SlaveTransmit(I3C_RESOURCES *i3c, const uint8_t *data, uint16_t 
                 i3c->xfer.tx_cur_cnt        = 0;
                 i3c->xfer.tx_len            = 0;
                 i3c->status.tx_busy         = 0;
-                return ARM_DRIVER_ERROR;
+                return ret;
             }
             i3c_setup_tx(i3c->regs, &i3c->xfer, 0);
         } else
@@ -1993,7 +1996,7 @@ static int I3Cx_SlaveReceive(I3C_RESOURCES *i3c, uint8_t *data, uint16_t len)
                 i3c->xfer.rx_cur_cnt        = 0;
                 i3c->xfer.rx_len            = 0;
                 i3c->status.rx_busy         = 0;
-                return ARM_DRIVER_ERROR;
+                return ret;
             }
             i3c_setup_rx(i3c->regs, 0);
         } else

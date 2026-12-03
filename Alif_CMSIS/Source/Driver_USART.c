@@ -262,6 +262,9 @@ __STATIC_INLINE int32_t UART_DMA_Start(DMA_PERIPHERAL_CONFIG *dma_periph,
                                      dma_periph->evtrtr_cfg.channel,
                                      dma_periph->evtrtr_cfg.group);
         __set_PRIMASK(primask);
+        if (status == ARM_DRIVER_ERROR_BUSY) {
+            return ARM_DRIVER_ERROR_BUSY;
+        }
         return ARM_DRIVER_ERROR;
     }
 
@@ -768,7 +771,8 @@ static int32_t ARM_USART_Send(const void *data, uint32_t num, UART_RESOURCES *ua
         /* Start DMA transfer */
         status = UART_DMA_Start(&uart->dma_cfg->dma_tx, &dma_params);
         if (status) {
-            return ARM_DRIVER_ERROR;
+            uart->status.tx_busy = UART_STATUS_FREE;
+            return status;
         }
     } /* if DMA enable? */
     else
@@ -880,7 +884,8 @@ static int32_t ARM_USART_Receive(void *data, uint32_t num, UART_RESOURCES *uart)
         /* Start DMA transfer */
         status = UART_DMA_Start(&uart->dma_cfg->dma_rx, &dma_params);
         if (status) {
-            return ARM_DRIVER_ERROR;
+            uart->status.rx_busy = UART_STATUS_FREE;
+            return status;
         }
     } /* if DMA enable? */
     else

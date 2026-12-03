@@ -336,6 +336,9 @@ __STATIC_INLINE int32_t I2S_DMA_Start(DMA_PERIPHERAL_CONFIG *dma_periph, ARM_DMA
                                      dma_periph->evtrtr_cfg.channel,
                                      dma_periph->evtrtr_cfg.group);
         __set_PRIMASK(primask);
+        if (status == ARM_DRIVER_ERROR_BUSY) {
+            return ARM_DRIVER_ERROR_BUSY;
+        }
         return ARM_DRIVER_ERROR;
     }
 
@@ -698,7 +701,8 @@ static int32_t I2S_Send(const void *data, uint32_t num, I2S_RESOURCES *I2S_RES)
         /* Start DMA transfer */
         status = I2S_DMA_Start(&I2S_RES->dma_cfg->dma_tx, &dma_params);
         if (status) {
-            return ARM_DRIVER_ERROR;
+            I2S_RES->drv_status.status_b.tx_busy = 0U;
+            return status;
         }
     } else
 #endif
@@ -832,7 +836,8 @@ static int32_t I2S_Receive(void *data, uint32_t num, I2S_RESOURCES *I2S_RES)
         /* Start DMA transfer */
         status = I2S_DMA_Start(&I2S_RES->dma_cfg->dma_rx, &dma_params);
         if (status) {
-            return ARM_DRIVER_ERROR;
+            I2S_RES->drv_status.status_b.rx_busy = 0U;
+            return status;
         }
 
         /* Prepare the I2S controller for DMA reception */

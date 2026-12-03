@@ -285,6 +285,9 @@ __STATIC_INLINE int32_t OSPI_DMA_Start(DMA_PERIPHERAL_CONFIG *dma_periph,
                                      dma_periph->evtrtr_cfg.channel,
                                      dma_periph->evtrtr_cfg.group);
         __set_PRIMASK(primask);
+        if (status == ARM_DRIVER_ERROR_BUSY) {
+            return ARM_DRIVER_ERROR_BUSY;
+        }
         return ARM_DRIVER_ERROR;
     }
 
@@ -599,7 +602,7 @@ static int32_t ARM_OSPI_Send(OSPI_RESOURCES *OSPI, const void *data, uint32_t nu
 
         if (status) {
             OSPI->status.busy = 0;
-            return ARM_DRIVER_ERROR;
+            return status;
         }
     } else
 #endif
@@ -751,14 +754,14 @@ static int32_t ARM_OSPI_Transfer(OSPI_RESOURCES *OSPI, const void *data_out, voi
 
         if (status) {
             OSPI->status.busy = 0;
-            return ARM_DRIVER_ERROR;
+            return status;
         }
 
         status = OSPI_DMA_Start(&OSPI->dma_config->dma_tx, &tx_dma_params);
 
         if (status) {
             OSPI->status.busy = 0;
-            return ARM_DRIVER_ERROR;
+            return status;
         }
     } else
 #endif

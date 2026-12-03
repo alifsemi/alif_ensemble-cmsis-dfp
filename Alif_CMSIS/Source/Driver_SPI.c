@@ -198,6 +198,9 @@ static inline int32_t SPI_DMA_Start(DMA_PERIPHERAL_CONFIG *dma_periph, ARM_DMA_P
                                      dma_periph->evtrtr_cfg.channel,
                                      dma_periph->evtrtr_cfg.group);
         __set_PRIMASK(primask);
+        if (status == ARM_DRIVER_ERROR_BUSY) {
+            return ARM_DRIVER_ERROR_BUSY;
+        }
         return ARM_DRIVER_ERROR;
     }
 
@@ -640,6 +643,7 @@ static int32_t ARM_SPI_Send(SPI_RESOURCES *SPI, const void *data, uint32_t num)
 #if SPI_DMA_ENABLE
     /* Check if DMA is enabled */
     if (SPI->dma_enable) {
+        int32_t        status;
         ARM_DMA_PARAMS dma_params;
 
         if (SPI->drv_instance == LPSPI_INSTANCE) {
@@ -668,8 +672,10 @@ static int32_t ARM_SPI_Send(SPI_RESOURCES *SPI, const void *data, uint32_t num)
             dma_params.burst_size = BS_BYTE_1;
         }
 
-        if (SPI_DMA_Start(&SPI->dma_cfg->dma_tx, &dma_params) != ARM_DRIVER_OK) {
-            return ARM_DRIVER_ERROR;
+        status = SPI_DMA_Start(&SPI->dma_cfg->dma_tx, &dma_params);
+        if (status != ARM_DRIVER_OK) {
+            SPI->status.busy = 0U;
+            return status;
         }
     } else
 #endif
@@ -774,6 +780,7 @@ static int32_t ARM_SPI_Receive(SPI_RESOURCES *SPI, void *data, uint32_t num)
     }
 
 #if SPI_DMA_ENABLE
+    int32_t        status;
     ARM_DMA_PARAMS rx_dma_params;
 
     /* Check if DMA is enabled for this */
@@ -810,8 +817,10 @@ static int32_t ARM_SPI_Receive(SPI_RESOURCES *SPI, void *data, uint32_t num)
             rx_dma_params.burst_size = BS_BYTE_1;
         }
 
-        if (SPI_DMA_Start(&SPI->dma_cfg->dma_rx, &rx_dma_params) != ARM_DRIVER_OK) {
-            return ARM_DRIVER_ERROR;
+        status = SPI_DMA_Start(&SPI->dma_cfg->dma_rx, &rx_dma_params);
+        if (status != ARM_DRIVER_OK) {
+            SPI->status.busy = 0U;
+            return status;
         }
     } else
 #endif
@@ -927,6 +936,7 @@ static int32_t ARM_SPI_Transfer(SPI_RESOURCES *SPI, const void *data_out, void *
     }
 
 #if SPI_DMA_ENABLE
+    int32_t        status;
     ARM_DMA_PARAMS tx_dma_params, rx_dma_params;
 
     /* Check if DMA is enabled for this */
@@ -979,11 +989,15 @@ static int32_t ARM_SPI_Transfer(SPI_RESOURCES *SPI, const void *data_out, void *
             rx_dma_params.burst_size = BS_BYTE_1;
         }
 
-        if (SPI_DMA_Start(&SPI->dma_cfg->dma_rx, &rx_dma_params) != ARM_DRIVER_OK) {
-            return ARM_DRIVER_ERROR;
+        status = SPI_DMA_Start(&SPI->dma_cfg->dma_rx, &rx_dma_params);
+        if (status != ARM_DRIVER_OK) {
+            SPI->status.busy = 0U;
+            return status;
         }
-        if (SPI_DMA_Start(&SPI->dma_cfg->dma_tx, &tx_dma_params) != ARM_DRIVER_OK) {
-            return ARM_DRIVER_ERROR;
+        status = SPI_DMA_Start(&SPI->dma_cfg->dma_tx, &tx_dma_params);
+        if (status != ARM_DRIVER_OK) {
+            SPI->status.busy = 0U;
+            return status;
         }
     } else
 #endif

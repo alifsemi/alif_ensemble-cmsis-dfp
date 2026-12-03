@@ -189,6 +189,9 @@ static inline int32_t PDM_DMA_Start(DMA_PERIPHERAL_CONFIG *dma_periph, ARM_DMA_P
                                      dma_periph->evtrtr_cfg.channel,
                                      dma_periph->evtrtr_cfg.group);
         __set_PRIMASK(primask);
+        if (status == ARM_DRIVER_ERROR_BUSY) {
+            return ARM_DRIVER_ERROR_BUSY;
+        }
         return ARM_DRIVER_ERROR;
     }
 
@@ -1027,6 +1030,7 @@ static int32_t PDMx_Receive(void *data, uint32_t num, PDM_RESOURCES *PDM_RES)
 
 #if PDM_DMA_ENABLE
     if (PDM_RES->dma_enable) {
+        int32_t        status;
         ARM_DMA_PARAMS dma_params;
 
         if (!PDM_DMA_GenerateOpcode(&PDM_RES->dma_cfg->dma_rx, PDM_RES)) {
@@ -1051,8 +1055,10 @@ static int32_t PDMx_Receive(void *data, uint32_t num, PDM_RESOURCES *PDM_RES)
         dma_params.burst_size   = BS_BYTE_4;
 
         /* Start DMA transfer */
-        if (PDM_DMA_Start(&PDM_RES->dma_cfg->dma_rx, &dma_params) != ARM_DRIVER_OK) {
-            return ARM_DRIVER_ERROR;
+        status = PDM_DMA_Start(&PDM_RES->dma_cfg->dma_rx, &dma_params);
+        if (status != ARM_DRIVER_OK) {
+            PDM_RES->status.rx_busy = 0U;
+            return status;
         }
     } else
 #endif

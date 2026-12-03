@@ -244,6 +244,9 @@ __STATIC_INLINE int32_t I2C_DMA_Start(DMA_PERIPHERAL_CONFIG *dma_periph, ARM_DMA
                                      dma_periph->evtrtr_cfg.channel,
                                      dma_periph->evtrtr_cfg.group);
         __set_PRIMASK(primask);
+        if (status == ARM_DRIVER_ERROR_BUSY) {
+            return ARM_DRIVER_ERROR_BUSY;
+        }
         return ARM_DRIVER_ERROR;
     }
 
@@ -632,6 +635,7 @@ static int32_t i2c_dma_tx_submit_chunk(I2C_RESOURCES *I2C, bool add_stop)
  */
 static int32_t i2c_dma_rx_cmd_submit_chunk(I2C_RESOURCES *I2C, uint32_t prefix_cnt)
 {
+    int32_t        status;
     ARM_DMA_PARAMS p;
     uint32_t       remaining = I2C->dma_xfer_remaining;
     uint32_t       chunk;
@@ -663,8 +667,9 @@ static int32_t i2c_dma_rx_cmd_submit_chunk(I2C_RESOURCES *I2C, uint32_t prefix_c
     p.burst_size   = BS_BYTE_2;
     p.burst_len    = 1U;
 
-    if (I2C_DMA_Start(&I2C->dma_cfg->dma_tx, &p) != ARM_DRIVER_OK) {
-        return ARM_DRIVER_ERROR;
+    status = I2C_DMA_Start(&I2C->dma_cfg->dma_tx, &p);
+    if (status != ARM_DRIVER_OK) {
+        return status;
     }
 
     I2C->dma_xfer_remaining -= chunk;
@@ -990,6 +995,8 @@ static int32_t ARM_I2C_MasterTransmit(I2C_RESOURCES *I2C, uint32_t addr, const u
 
 #if I2C_DMA_ENABLE
     if (I2C->dma_enable) {
+        int32_t dma_status;
+
         /* Clear transfer state */
         I2C->transfer.tx_buf       = NULL;
         I2C->transfer.rx_buf       = NULL;
@@ -1005,10 +1012,11 @@ static int32_t ARM_I2C_MasterTransmit(I2C_RESOURCES *I2C, uint32_t addr, const u
         I2C->dma_xfer_total     = num;
         I2C->dma_xfer_pending   = xfer_pending;
 
-        if (i2c_dma_tx_submit_chunk(I2C, true) != ARM_DRIVER_OK) {
+        dma_status = i2c_dma_tx_submit_chunk(I2C, true);
+        if (dma_status != ARM_DRIVER_OK) {
             I2C->status.busy        = 0U;
             I2C->transfer.curr_stat = I2C_XFER_NONE;
-            return ARM_DRIVER_ERROR;
+            return dma_status;
         }
 
         /* Prepare the I2C controller for DMA transmission */
@@ -1140,6 +1148,7 @@ static int32_t ARM_I2C_MasterReceive(I2C_RESOURCES *I2C, uint32_t addr, uint8_t 
     if (I2C->dma_enable) {
         ARM_DMA_PARAMS dma_rx_params;
         uint32_t       prefix_cnt = 0U;
+        int32_t        dma_status;
 
         /* Clear transfer state */
         I2C->transfer.tx_buf       = NULL;
@@ -1202,20 +1211,22 @@ static int32_t ARM_I2C_MasterReceive(I2C_RESOURCES *I2C, uint32_t addr, uint8_t 
         i2c_enable_rx_dma(I2C->regs);
         i2c_set_dma_rx_level(I2C->regs, 0U);
 
-        if (I2C_DMA_Start(&I2C->dma_cfg->dma_rx, &dma_rx_params) != ARM_DRIVER_OK) {
+        dma_status = I2C_DMA_Start(&I2C->dma_cfg->dma_rx, &dma_rx_params);
+        if (dma_status != ARM_DRIVER_OK) {
             i2c_disable_rx_dma(I2C->regs);
             I2C->status.busy        = 0U;
             I2C->transfer.curr_stat = I2C_XFER_NONE;
-            return ARM_DRIVER_ERROR;
+            return dma_status;
         }
 
         /* TX-channel kickoff via submit_chunk (READ_REQ microcode) */
-        if (i2c_dma_rx_cmd_submit_chunk(I2C, prefix_cnt) != ARM_DRIVER_OK) {
+        dma_status = i2c_dma_rx_cmd_submit_chunk(I2C, prefix_cnt);
+        if (dma_status != ARM_DRIVER_OK) {
             (void) I2C_DMA_Stop(&I2C->dma_cfg->dma_rx);
             i2c_disable_rx_dma(I2C->regs);
             I2C->status.busy        = 0U;
             I2C->transfer.curr_stat = I2C_XFER_NONE;
-            return ARM_DRIVER_ERROR;
+            return dma_status;
         }
 
         i2c_enable_tx_dma(I2C->regs);
@@ -1332,6 +1343,8 @@ static int32_t ARM_I2C_SlaveTransmit(I2C_RESOURCES *I2C, const uint8_t *data, ui
 
 #if I2C_DMA_ENABLE
     if (I2C->dma_enable) {
+        int32_t dma_status;
+
         /* Clear transfer state */
         I2C->transfer.tx_buf       = NULL;
         I2C->transfer.rx_buf       = NULL;
@@ -1347,10 +1360,11 @@ static int32_t ARM_I2C_SlaveTransmit(I2C_RESOURCES *I2C, const uint8_t *data, ui
 
         i2c_set_dma_tx_level(I2C->regs, 0U);
 
-        if (i2c_dma_tx_submit_chunk(I2C, false) != ARM_DRIVER_OK) {
+        dma_status = i2c_dma_tx_submit_chunk(I2C, false);
+        if (dma_status != ARM_DRIVER_OK) {
             I2C->status.busy        = 0U;
             I2C->transfer.curr_stat = I2C_XFER_NONE;
-            return ARM_DRIVER_ERROR;
+            return dma_status;
         }
 
         /* Unmask RD_REQ + TX_ABRT + STOP_DET. The slave-TX ISR enables
@@ -1461,6 +1475,8 @@ static int32_t ARM_I2C_SlaveReceive(I2C_RESOURCES *I2C, uint8_t *data, uint32_t 
 
 #if I2C_DMA_ENABLE
     if (I2C->dma_enable) {
+        int32_t dma_status;
+
         /* Clear transfer state */
         I2C->transfer.tx_buf       = NULL;
         I2C->transfer.rx_buf       = NULL;
@@ -1488,12 +1504,13 @@ static int32_t ARM_I2C_SlaveReceive(I2C_RESOURCES *I2C, uint8_t *data, uint32_t 
         i2c_enable_rx_dma(I2C->regs);
         i2c_set_dma_rx_level(I2C->regs, 0U);
 
-        if (I2C_DMA_Start(&I2C->dma_cfg->dma_rx, &dma_params) != ARM_DRIVER_OK) {
+        dma_status = I2C_DMA_Start(&I2C->dma_cfg->dma_rx, &dma_params);
+        if (dma_status != ARM_DRIVER_OK) {
             /* RDMAE was set above; clear it (no DMA channel was started). */
             i2c_disable_rx_dma(I2C->regs);
             I2C->status.busy        = 0U;
             I2C->transfer.curr_stat = I2C_XFER_NONE;
-            return ARM_DRIVER_ERROR;
+            return dma_status;
         }
 
         i2c_enable_dma_slave_rx(I2C->regs);

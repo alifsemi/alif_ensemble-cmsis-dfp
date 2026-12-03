@@ -811,13 +811,13 @@ static int32_t DMA_Start(DMA_Handle_Type *handle, ARM_DMA_PARAMS *params, DMA_RE
     state = &DMA->handle_state[event_index];
     if (state->active) {
         DMA_CriticalSectionExit(primask);
-        return ARM_DMA_ERROR_BUSY;
+        return ARM_DRIVER_ERROR_BUSY;
     }
 
     ch_ret = dma_allocate_channel(dma_cfg);
     if (ch_ret < 0) {
         DMA_CriticalSectionExit(primask);
-        return ARM_DMA_ERROR_BUSY;
+        return ARM_DRIVER_ERROR_BUSY;
     }
     channel_num = (uint8_t) ch_ret;
     DMA_BindEventToChannel(dma_cfg, event_index, channel_num);
