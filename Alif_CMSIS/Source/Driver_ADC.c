@@ -87,6 +87,15 @@ __STATIC_INLINE int32_t ADC_DMA_Allocate(DMA_PERIPHERAL_CONFIG *dma_periph)
     return ARM_DRIVER_OK;
 }
 
+__STATIC_INLINE void ADC_DMA_DisableEventRouter(DMA_PERIPHERAL_CONFIG *dma_periph)
+{
+    evtrtr_disable_dma_channel(dma_periph->evtrtr_cfg.instance,
+                               dma_periph->evtrtr_cfg.channel);
+    evtrtr_disable_dma_handshake(dma_periph->evtrtr_cfg.instance,
+                                 dma_periph->evtrtr_cfg.channel,
+                                 dma_periph->evtrtr_cfg.group);
+}
+
 /*
  * @func         : int32_t ADC_DMA_DeAllocate(DMA_PERIPHERAL_CONFIG *dma_periph)
  * @brief        : Deallocate the DMA handle and event-router wiring
@@ -100,11 +109,7 @@ __STATIC_INLINE int32_t ADC_DMA_DeAllocate(DMA_PERIPHERAL_CONFIG *dma_periph)
     if (dma_periph->dma_drv->DeAllocate(&dma_periph->dma_handle)) {
         return ARM_DRIVER_ERROR;
     }
-    evtrtr_disable_dma_channel(dma_periph->evtrtr_cfg.instance,
-                               dma_periph->evtrtr_cfg.channel);
-    evtrtr_disable_dma_handshake(dma_periph->evtrtr_cfg.instance,
-                                 dma_periph->evtrtr_cfg.channel,
-                                 dma_periph->evtrtr_cfg.group);
+    ADC_DMA_DisableEventRouter(dma_periph);
     return ARM_DRIVER_OK;
 }
 
@@ -175,8 +180,13 @@ __STATIC_INLINE int32_t ADC_DMA_Start(DMA_PERIPHERAL_CONFIG *dma_periph,
  */
 __STATIC_INLINE int32_t ADC_DMA_Stop(DMA_PERIPHERAL_CONFIG *dma_periph)
 {
-    return dma_periph->dma_drv->Stop(&dma_periph->dma_handle) ? ARM_DRIVER_ERROR
-                                                              : ARM_DRIVER_OK;
+    if (dma_periph->dma_drv->Stop(&dma_periph->dma_handle)) {
+        return ARM_DRIVER_ERROR;
+    }
+
+    ADC_DMA_DisableEventRouter(dma_periph);
+
+    return ARM_DRIVER_OK;
 }
 
 /*

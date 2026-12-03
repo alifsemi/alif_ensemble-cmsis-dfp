@@ -99,6 +99,8 @@ static void OSPI_IRQHandler(OSPI_RESOURCES *OSPI)
 }
 
 #if OSPI_DMA_ENABLE
+__STATIC_INLINE void OSPI_DMA_DisableEventRouter(DMA_PERIPHERAL_CONFIG *dma_periph);
+
 /**
   \fn          static void  OSPI_DMACallback(uint32_t event, int8_t peri_num,
                                              OSPI_RESOURCES *OSPI)
@@ -122,6 +124,7 @@ static void OSPI_DMACallback(uint32_t event, int8_t peri_num, OSPI_RESOURCES *OS
         case OSPI1_DMA_RX_PERIPH_REQ:
 #endif
             OSPI->status.busy = 0;
+            OSPI_DMA_DisableEventRouter(&OSPI->dma_config->dma_rx);
             OSPI->cb_event(ARM_OSPI_EVENT_TRANSFER_COMPLETE);
             break;
 #if RTE_OSPI0
@@ -132,6 +135,7 @@ static void OSPI_DMACallback(uint32_t event, int8_t peri_num, OSPI_RESOURCES *OS
 #endif
             if (OSPI->transfer.mode == SPI_TMOD_TX) {
                 OSPI->status.busy = 0;
+                OSPI_DMA_DisableEventRouter(&OSPI->dma_config->dma_tx);
                 OSPI->cb_event(ARM_OSPI_EVENT_TRANSFER_COMPLETE);
             }
             break;
@@ -142,6 +146,11 @@ static void OSPI_DMACallback(uint32_t event, int8_t peri_num, OSPI_RESOURCES *OS
     }
 
     if (event & ARM_DMA_EVENT_ABORT) {
+        if (peri_num == OSPI->dma_config->dma_tx.dma_periph_req) {
+            OSPI_DMA_DisableEventRouter(&OSPI->dma_config->dma_tx);
+        } else if (peri_num == OSPI->dma_config->dma_rx.dma_periph_req) {
+            OSPI_DMA_DisableEventRouter(&OSPI->dma_config->dma_rx);
+        }
         OSPI->status.busy = 0;
         OSPI->cb_event(ARM_OSPI_EVENT_DATA_LOST);
     }
@@ -208,6 +217,15 @@ __STATIC_INLINE int32_t OSPI_DMA_Allocate(DMA_PERIPHERAL_CONFIG *dma_periph)
     return ARM_DRIVER_OK;
 }
 
+__STATIC_INLINE void OSPI_DMA_DisableEventRouter(DMA_PERIPHERAL_CONFIG *dma_periph)
+{
+    evtrtr_disable_dma_channel(dma_periph->evtrtr_cfg.instance,
+                               dma_periph->evtrtr_cfg.channel);
+    evtrtr_disable_dma_handshake(dma_periph->evtrtr_cfg.instance,
+                                 dma_periph->evtrtr_cfg.channel,
+                                 dma_periph->evtrtr_cfg.group);
+}
+
 /**
   \fn          int32_t OSPI_DMA_DeAllocate(DMA_PERIPHERAL_CONFIG *dma_periph)
   \brief       De-allocate channel of OSPI
@@ -226,12 +244,7 @@ __STATIC_INLINE int32_t OSPI_DMA_DeAllocate(DMA_PERIPHERAL_CONFIG *dma_periph)
         return ARM_DRIVER_ERROR;
     }
 
-    /* Disable the channel in the Event Router */
-    evtrtr_disable_dma_channel(dma_periph->evtrtr_cfg.instance, dma_periph->evtrtr_cfg.channel);
-
-    evtrtr_disable_dma_handshake(dma_periph->evtrtr_cfg.instance,
-                                 dma_periph->evtrtr_cfg.channel,
-                                 dma_periph->evtrtr_cfg.group);
+    OSPI_DMA_DisableEventRouter(dma_periph);
 
     return ARM_DRIVER_OK;
 }
@@ -295,6 +308,8 @@ __STATIC_INLINE int32_t OSPI_DMA_Stop(DMA_PERIPHERAL_CONFIG *dma_periph)
     if (status) {
         return ARM_DRIVER_ERROR;
     }
+
+    OSPI_DMA_DisableEventRouter(dma_periph);
 
     return ARM_DRIVER_OK;
 }

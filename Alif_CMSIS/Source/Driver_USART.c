@@ -195,6 +195,15 @@ __STATIC_INLINE int32_t UART_DMA_Allocate(DMA_PERIPHERAL_CONFIG *dma_periph)
     return ARM_DRIVER_OK;
 }
 
+__STATIC_INLINE void UART_DMA_DisableEventRouter(DMA_PERIPHERAL_CONFIG *dma_periph)
+{
+    evtrtr_disable_dma_channel(dma_periph->evtrtr_cfg.instance,
+                               dma_periph->evtrtr_cfg.channel);
+    evtrtr_disable_dma_handshake(dma_periph->evtrtr_cfg.instance,
+                                 dma_periph->evtrtr_cfg.channel,
+                                 dma_periph->evtrtr_cfg.group);
+}
+
 /**
   \fn          int32_t UART_DMA_DeAllocate(DMA_PERIPHERAL_CONFIG *dma_periph)
   \brief       De-allocate channel of UART
@@ -212,12 +221,7 @@ __STATIC_INLINE int32_t UART_DMA_DeAllocate(DMA_PERIPHERAL_CONFIG *dma_periph)
         return ARM_DRIVER_ERROR;
     }
 
-    /* Disable the channel in the Event Router */
-    evtrtr_disable_dma_channel(dma_periph->evtrtr_cfg.instance, dma_periph->evtrtr_cfg.channel);
-
-    evtrtr_disable_dma_handshake(dma_periph->evtrtr_cfg.instance,
-                                 dma_periph->evtrtr_cfg.channel,
-                                 dma_periph->evtrtr_cfg.group);
+    UART_DMA_DisableEventRouter(dma_periph);
 
     return ARM_DRIVER_OK;
 }
@@ -281,6 +285,8 @@ __STATIC_INLINE int32_t UART_DMA_Stop(DMA_PERIPHERAL_CONFIG *dma_periph)
     if (status) {
         return ARM_DRIVER_ERROR;
     }
+
+    UART_DMA_DisableEventRouter(dma_periph);
 
     return ARM_DRIVER_OK;
 }
@@ -1584,6 +1590,7 @@ static void UART_DMATxCallback(uint32_t event, int8_t peri_num, UART_RESOURCES *
 #endif
             /* clear the Tx flag. */
             uart->status.tx_busy = 0U;
+            UART_DMA_DisableEventRouter(&uart->dma_cfg->dma_tx);
 
             /* mark event as Send Complete and
              * call the user callback */
@@ -1599,7 +1606,7 @@ static void UART_DMATxCallback(uint32_t event, int8_t peri_num, UART_RESOURCES *
 
     /* Abort Occurred */
     if (event & ARM_DMA_EVENT_ABORT) {
-        /* not implemented yet. */
+        UART_DMA_DisableEventRouter(&uart->dma_cfg->dma_tx);
     }
 }
 
@@ -1645,6 +1652,7 @@ static void UART_DMARxCallback(uint32_t event, int8_t peri_num, UART_RESOURCES *
 
             /* clear the Rx flag */
             uart->status.rx_busy = 0U;
+            UART_DMA_DisableEventRouter(&uart->dma_cfg->dma_rx);
 
             /* mark event as Receive Complete and
              * call the user callback */
@@ -1660,7 +1668,7 @@ static void UART_DMARxCallback(uint32_t event, int8_t peri_num, UART_RESOURCES *
 
     /* Abort Occurred */
     if (event & ARM_DMA_EVENT_ABORT) {
-        /* not implemented yet. */
+        UART_DMA_DisableEventRouter(&uart->dma_cfg->dma_rx);
     }
 }
 #endif /* UART_DMA_ENABLE */

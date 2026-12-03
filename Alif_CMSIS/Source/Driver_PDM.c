@@ -123,6 +123,15 @@ static inline int32_t PDM_DMA_Allocate(DMA_PERIPHERAL_CONFIG *dma_periph)
     return ARM_DRIVER_OK;
 }
 
+static inline void PDM_DMA_DisableEventRouter(DMA_PERIPHERAL_CONFIG *dma_periph)
+{
+    evtrtr_disable_dma_channel(dma_periph->evtrtr_cfg.instance,
+                               dma_periph->evtrtr_cfg.channel);
+    evtrtr_disable_dma_handshake(dma_periph->evtrtr_cfg.instance,
+                                 dma_periph->evtrtr_cfg.channel,
+                                 dma_periph->evtrtr_cfg.group);
+}
+
 /**
   \fn          int32_t PDM_DMA_DeAllocate(DMA_PERIPHERAL_CONFIG *dma_periph)
   \brief       De-allocate channel of PDM
@@ -140,12 +149,7 @@ static inline int32_t PDM_DMA_DeAllocate(DMA_PERIPHERAL_CONFIG *dma_periph)
         return ARM_DRIVER_ERROR;
     }
 
-    /* Disable the channel in the Event Router */
-    evtrtr_disable_dma_channel(dma_periph->evtrtr_cfg.instance, dma_periph->evtrtr_cfg.channel);
-
-    evtrtr_disable_dma_handshake(dma_periph->evtrtr_cfg.instance,
-                                 dma_periph->evtrtr_cfg.channel,
-                                 dma_periph->evtrtr_cfg.group);
+    PDM_DMA_DisableEventRouter(dma_periph);
 
     return ARM_DRIVER_OK;
 }
@@ -208,6 +212,8 @@ static inline int32_t PDM_DMA_Stop(DMA_PERIPHERAL_CONFIG *dma_periph)
     if (status) {
         return ARM_DRIVER_ERROR;
     }
+
+    PDM_DMA_DisableEventRouter(dma_periph);
 
     return ARM_DRIVER_OK;
 }
@@ -576,12 +582,14 @@ static void PDMx_DMACallback(uint32_t event, int8_t peri_num, PDM_RESOURCES *PDM
     if (event & ARM_DMA_EVENT_COMPLETE) {
         /* Disable the PDM error irq */
         pdm_disable_error_irq(PDM_RES->regs);
+        PDM_DMA_DisableEventRouter(&PDM_RES->dma_cfg->dma_rx);
 
         PDM_RES->cb_event(ARM_PDM_EVENT_CAPTURE_COMPLETE);
     }
 
     /* Abort Occurred */
     if (event & ARM_DMA_EVENT_ABORT) {
+        PDM_DMA_DisableEventRouter(&PDM_RES->dma_cfg->dma_rx);
         /*
          * There is no event for indicating error in PDM driver.
          * Let the application get timeout and restart the PDM.

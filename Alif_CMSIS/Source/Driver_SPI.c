@@ -132,6 +132,15 @@ static inline int32_t SPI_DMA_Allocate(DMA_PERIPHERAL_CONFIG *dma_periph)
     return ARM_DRIVER_OK;
 }
 
+static inline void SPI_DMA_DisableEventRouter(DMA_PERIPHERAL_CONFIG *dma_periph)
+{
+    evtrtr_disable_dma_channel(dma_periph->evtrtr_cfg.instance,
+                               dma_periph->evtrtr_cfg.channel);
+    evtrtr_disable_dma_handshake(dma_periph->evtrtr_cfg.instance,
+                                 dma_periph->evtrtr_cfg.channel,
+                                 dma_periph->evtrtr_cfg.group);
+}
+
 /**
   \fn          int32_t SPI_DMA_DeAllocate(DMA_PERIPHERAL_CONFIG *dma_periph)
   \brief       De-allocate channel of SPI
@@ -149,12 +158,7 @@ static inline int32_t SPI_DMA_DeAllocate(DMA_PERIPHERAL_CONFIG *dma_periph)
         return ARM_DRIVER_ERROR;
     }
 
-    /* Disable the channel in the Event Router */
-    evtrtr_disable_dma_channel(dma_periph->evtrtr_cfg.instance, dma_periph->evtrtr_cfg.channel);
-
-    evtrtr_disable_dma_handshake(dma_periph->evtrtr_cfg.instance,
-                                 dma_periph->evtrtr_cfg.channel,
-                                 dma_periph->evtrtr_cfg.group);
+    SPI_DMA_DisableEventRouter(dma_periph);
 
     return ARM_DRIVER_OK;
 }
@@ -217,6 +221,8 @@ static inline int32_t SPI_DMA_Stop(DMA_PERIPHERAL_CONFIG *dma_periph)
     if (status) {
         return ARM_DRIVER_ERROR;
     }
+
+    SPI_DMA_DisableEventRouter(dma_periph);
 
     return ARM_DRIVER_OK;
 }
@@ -1527,6 +1533,7 @@ static void SPI_DMACallback(SPI_RESOURCES *SPI, uint32_t event, int8_t peri_num)
 #endif
             if (SPI->transfer.mode == SPI_TMOD_TX) {
                 SPI->status.busy = 0;
+                SPI_DMA_DisableEventRouter(&SPI->dma_cfg->dma_tx);
                 SPI->cb_event(ARM_SPI_EVENT_TRANSFER_COMPLETE);
             }
             break;
@@ -1546,6 +1553,7 @@ static void SPI_DMACallback(SPI_RESOURCES *SPI, uint32_t event, int8_t peri_num)
         case LPSPI_DMA_RX_PERIPH_REQ:
 #endif
             SPI->status.busy = 0;
+            SPI_DMA_DisableEventRouter(&SPI->dma_cfg->dma_rx);
             SPI->cb_event(ARM_SPI_EVENT_TRANSFER_COMPLETE);
             break;
         default:
@@ -1555,6 +1563,11 @@ static void SPI_DMACallback(SPI_RESOURCES *SPI, uint32_t event, int8_t peri_num)
 
     /* Abort Occurred */
     if (event & ARM_DMA_EVENT_ABORT) {
+        if (peri_num == SPI->dma_cfg->dma_tx.dma_periph_req) {
+            SPI_DMA_DisableEventRouter(&SPI->dma_cfg->dma_tx);
+        } else if (peri_num == SPI->dma_cfg->dma_rx.dma_periph_req) {
+            SPI_DMA_DisableEventRouter(&SPI->dma_cfg->dma_rx);
+        }
         SPI->status.busy = 0;
         SPI->cb_event(ARM_SPI_EVENT_DATA_LOST);
     }

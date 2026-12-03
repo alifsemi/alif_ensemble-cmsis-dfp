@@ -181,6 +181,15 @@ __STATIC_INLINE int32_t I2C_DMA_Allocate(DMA_PERIPHERAL_CONFIG *dma_periph)
     return ARM_DRIVER_OK;
 }
 
+__STATIC_INLINE void I2C_DMA_DisableEventRouter(DMA_PERIPHERAL_CONFIG *dma_periph)
+{
+    evtrtr_disable_dma_channel(dma_periph->evtrtr_cfg.instance,
+                               dma_periph->evtrtr_cfg.channel);
+    evtrtr_disable_dma_handshake(dma_periph->evtrtr_cfg.instance,
+                                 dma_periph->evtrtr_cfg.channel,
+                                 dma_periph->evtrtr_cfg.group);
+}
+
 /**
  * @brief   De-allocate a channel for I2C
  * @param   dma_periph : Pointer to DMA resources
@@ -197,12 +206,7 @@ __STATIC_INLINE int32_t I2C_DMA_DeAllocate(DMA_PERIPHERAL_CONFIG *dma_periph)
         return ARM_DRIVER_ERROR;
     }
 
-    /* Disable the channel in the Event Router */
-    evtrtr_disable_dma_channel(dma_periph->evtrtr_cfg.instance, dma_periph->evtrtr_cfg.channel);
-
-    evtrtr_disable_dma_handshake(dma_periph->evtrtr_cfg.instance,
-                                 dma_periph->evtrtr_cfg.channel,
-                                 dma_periph->evtrtr_cfg.group);
+    I2C_DMA_DisableEventRouter(dma_periph);
 
     return ARM_DRIVER_OK;
 }
@@ -262,6 +266,8 @@ __STATIC_INLINE int32_t I2C_DMA_Stop(DMA_PERIPHERAL_CONFIG *dma_periph)
     if (status) {
         return ARM_DRIVER_ERROR;
     }
+
+    I2C_DMA_DisableEventRouter(dma_periph);
 
     return ARM_DRIVER_OK;
 }
@@ -2145,6 +2151,7 @@ rearm_failed:
             case I2C_DMA_DRAIN_TIMEOUT:
                 i2c_master_disable_tx_interrupt(I2C->regs);
                 i2c_disable_tx_dma(I2C->regs);
+                I2C_DMA_DisableEventRouter(&I2C->dma_cfg->dma_tx);
                 I2C->status.bus_error   = 1U;
                 I2C->transfer.curr_cnt  = I2C->dma_xfer_total -
                                           i2c_tx_fifo_level(I2C->regs);
@@ -2157,6 +2164,7 @@ rearm_failed:
             default:
                 i2c_master_disable_tx_interrupt(I2C->regs);
                 i2c_disable_tx_dma(I2C->regs);
+                I2C_DMA_DisableEventRouter(&I2C->dma_cfg->dma_tx);
                 I2C->transfer.curr_cnt  = I2C->dma_xfer_total;
                 I2C->transfer.curr_stat = I2C_XFER_NONE;
                 I2C->status.busy        = 0U;
@@ -2174,9 +2182,11 @@ rearm_failed:
                 /* TX channel completed first; RX channel will complete later */
                 i2c_master_disable_tx_interrupt(I2C->regs);
                 i2c_disable_tx_dma(I2C->regs);
+                I2C_DMA_DisableEventRouter(&I2C->dma_cfg->dma_tx);
             } else {
                 i2c_master_disable_rx_interrupt(I2C->regs);
                 i2c_disable_rx_dma(I2C->regs);
+                I2C_DMA_DisableEventRouter(&I2C->dma_cfg->dma_rx);
                 I2C->transfer.curr_cnt  = I2C->dma_xfer_total;
                 I2C->transfer.curr_stat = I2C_XFER_NONE;
                 I2C->status.busy        = 0U;
@@ -2191,6 +2201,7 @@ rearm_failed:
              */
             i2c_slave_disable_rx_interrupt(I2C->regs);
             i2c_disable_rx_dma(I2C->regs);
+            I2C_DMA_DisableEventRouter(&I2C->dma_cfg->dma_rx);
             I2C->transfer.curr_cnt  = I2C->dma_xfer_total;
             I2C->transfer.curr_stat = I2C_XFER_NONE;
             I2C->status.busy        = 0U;
@@ -2213,6 +2224,7 @@ rearm_failed:
             case I2C_DMA_DRAIN_TIMEOUT:
                 i2c_slave_disable_tx_interrupt(I2C->regs);
                 i2c_disable_tx_dma(I2C->regs);
+                I2C_DMA_DisableEventRouter(&I2C->dma_cfg->dma_tx);
                 I2C->status.bus_error   = 1U;
                 I2C->transfer.curr_cnt  = I2C->dma_xfer_total -
                                           i2c_tx_fifo_level(I2C->regs);
@@ -2225,6 +2237,7 @@ rearm_failed:
             default:
                 i2c_slave_disable_tx_interrupt(I2C->regs);
                 i2c_disable_tx_dma(I2C->regs);
+                I2C_DMA_DisableEventRouter(&I2C->dma_cfg->dma_tx);
                 I2C->transfer.curr_cnt  = I2C->dma_xfer_total;
                 I2C->transfer.curr_stat = I2C_XFER_NONE;
                 I2C->status.busy        = 0U;

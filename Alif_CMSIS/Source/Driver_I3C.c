@@ -133,6 +133,15 @@ __STATIC_INLINE int32_t I3C_DMA_Allocate(DMA_PERIPHERAL_CONFIG *dma_periph)
     return ARM_DRIVER_OK;
 }
 
+__STATIC_INLINE void I3C_DMA_DisableEventRouter(DMA_PERIPHERAL_CONFIG *dma_periph)
+{
+    evtrtr_disable_dma_channel(dma_periph->evtrtr_cfg.instance,
+                               dma_periph->evtrtr_cfg.channel);
+    evtrtr_disable_dma_handshake(dma_periph->evtrtr_cfg.instance,
+                                 dma_periph->evtrtr_cfg.channel,
+                                 dma_periph->evtrtr_cfg.group);
+}
+
 /**
   \fn          int32_t I3C_DMA_DeAllocate(DMA_PERIPHERAL_CONFIG *dma_periph)
   \brief       De-allocate channel of I3C
@@ -150,12 +159,7 @@ __STATIC_INLINE int32_t I3C_DMA_DeAllocate(DMA_PERIPHERAL_CONFIG *dma_periph)
         return ARM_DRIVER_ERROR;
     }
 
-    /* Disable the channel in the Event Router */
-    evtrtr_disable_dma_channel(dma_periph->evtrtr_cfg.instance, dma_periph->evtrtr_cfg.channel);
-
-    evtrtr_disable_dma_handshake(dma_periph->evtrtr_cfg.instance,
-                                 dma_periph->evtrtr_cfg.channel,
-                                 dma_periph->evtrtr_cfg.group);
+    I3C_DMA_DisableEventRouter(dma_periph);
 
     return ARM_DRIVER_OK;
 }
@@ -218,6 +222,8 @@ __STATIC_INLINE int32_t I3C_DMA_Stop(DMA_PERIPHERAL_CONFIG *dma_periph)
     if (status) {
         return ARM_DRIVER_ERROR;
     }
+
+    I3C_DMA_DisableEventRouter(dma_periph);
 
     return ARM_DRIVER_OK;
 }
@@ -2788,6 +2794,7 @@ static void I3Cx_DMACallback(uint32_t event, int8_t peri_num, I3C_RESOURCES *i3c
                         i3c->xfer.status = I3C_XFER_STATUS_NONE;
                         i3c->status.rx_busy  = 0U;
                         i3c->xfer.rx_len     = 0U;
+                        I3C_DMA_DisableEventRouter(&i3c->dma_cfg->dma_rx);
                         NVIC_EnableIRQ(i3c->irq);
                         i3c->cb_event(ARM_I3C_EVENT_TRANSFER_DONE | ARM_I3C_EVENT_RX_DONE);
                     } else {
@@ -2811,6 +2818,7 @@ static void I3Cx_DMACallback(uint32_t event, int8_t peri_num, I3C_RESOURCES *i3c
                     i3c->xfer.status    = I3C_XFER_STATUS_NONE;
                     i3c->status.rx_busy = 0;
                     i3c->xfer.rx_len    = 0U;
+                    I3C_DMA_DisableEventRouter(&i3c->dma_cfg->dma_rx);
                     NVIC_EnableIRQ(i3c->irq);
                     i3c->cb_event(ARM_I3C_EVENT_TRANSFER_DONE | ARM_I3C_EVENT_RX_DONE);
                 }
@@ -2831,10 +2839,12 @@ static void I3Cx_DMACallback(uint32_t event, int8_t peri_num, I3C_RESOURCES *i3c
             I3C_DMA_LatchRxCount(i3c);
             i3c->status.rx_busy = 0U;
             i3c_flush_rx_fifo(i3c->regs);
+            I3C_DMA_DisableEventRouter(&i3c->dma_cfg->dma_rx);
         }
         if (drop_tx) {
             i3c->status.tx_busy = 0U;
             i3c_flush_tx_fifo(i3c->regs);
+            I3C_DMA_DisableEventRouter(&i3c->dma_cfg->dma_tx);
         }
         if (drop_tx || drop_rx) {
             i3c_resume(i3c->regs);
@@ -2920,6 +2930,7 @@ static void I3Cx_HandleSuccess(I3C_RESOURCES *i3c, i3c_xfer_t *xfer, uint32_t *e
                 if (xfer->status & I3C_XFER_STATUS_DMA_RX_DONE) {
                     i3c->status.rx_busy  = 0U;
                     i3c->xfer.rx_len     = 0U;
+                    I3C_DMA_DisableEventRouter(&i3c->dma_cfg->dma_rx);
                     *event = ARM_I3C_EVENT_TRANSFER_DONE | ARM_I3C_EVENT_RX_DONE;
                     __set_PRIMASK(primask);
                 } else {
@@ -2967,6 +2978,11 @@ static void I3Cx_HandleSuccess(I3C_RESOURCES *i3c, i3c_xfer_t *xfer, uint32_t *e
         /* mark event as Tx Done */
         *event |= ARM_I3C_EVENT_TX_DONE;
         i3c->status.tx_busy         = 0;
+#if I3C_DMA_ENABLE
+        if (i3c->dma_enable) {
+            I3C_DMA_DisableEventRouter(&i3c->dma_cfg->dma_tx);
+        }
+#endif
         i3c->xfer.tx_buf            = NULL;
         i3c->xfer.tx_len            = 0U;
 

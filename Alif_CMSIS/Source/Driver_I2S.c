@@ -228,6 +228,15 @@ __STATIC_INLINE int32_t I2S_DMA_Allocate(DMA_PERIPHERAL_CONFIG *dma_periph)
     return ARM_DRIVER_OK;
 }
 
+__STATIC_INLINE void I2S_DMA_DisableEventRouter(DMA_PERIPHERAL_CONFIG *dma_periph)
+{
+    evtrtr_disable_dma_channel(dma_periph->evtrtr_cfg.instance,
+                               dma_periph->evtrtr_cfg.channel);
+    evtrtr_disable_dma_handshake(dma_periph->evtrtr_cfg.instance,
+                                 dma_periph->evtrtr_cfg.channel,
+                                 dma_periph->evtrtr_cfg.group);
+}
+
 /**
   \fn          int32_t I2S_DMA_DeAllocate(DMA_PERIPHERAL_CONFIG *dma_periph)
   \brief       De-allocate channel of I2S
@@ -245,12 +254,7 @@ __STATIC_INLINE int32_t I2S_DMA_DeAllocate(DMA_PERIPHERAL_CONFIG *dma_periph)
         return ARM_DRIVER_ERROR;
     }
 
-    /* Disable the channel in the Event Router */
-    evtrtr_disable_dma_channel(dma_periph->evtrtr_cfg.instance, dma_periph->evtrtr_cfg.channel);
-
-    evtrtr_disable_dma_handshake(dma_periph->evtrtr_cfg.instance,
-                                 dma_periph->evtrtr_cfg.channel,
-                                 dma_periph->evtrtr_cfg.group);
+    I2S_DMA_DisableEventRouter(dma_periph);
 
     return ARM_DRIVER_OK;
 }
@@ -355,6 +359,8 @@ __STATIC_INLINE int32_t I2S_DMA_Stop(DMA_PERIPHERAL_CONFIG *dma_periph)
     if (status) {
         return ARM_DRIVER_ERROR;
     }
+
+    I2S_DMA_DisableEventRouter(dma_periph);
 
     return ARM_DRIVER_OK;
 }
@@ -1378,6 +1384,7 @@ static void I2S_DMACallback(uint32_t event, int8_t peri_num, I2S_RESOURCES *I2S_
 #endif
             /* Set the Tx flags*/
             I2S_RES->drv_status.status_b.tx_busy = 0U;
+            I2S_DMA_DisableEventRouter(&I2S_RES->dma_cfg->dma_tx);
             I2S_RES->cb_event(ARM_SAI_EVENT_SEND_COMPLETE);
             break;
 #if (RTE_I2S0)
@@ -1400,6 +1407,7 @@ static void I2S_DMACallback(uint32_t event, int8_t peri_num, I2S_RESOURCES *I2S_
 
             /* Disable the Overflow interrupt */
             i2s_disable_rx_overflow_interrupt(I2S_RES->regs);
+            I2S_DMA_DisableEventRouter(&I2S_RES->dma_cfg->dma_rx);
 
             I2S_RES->cb_event(ARM_SAI_EVENT_RECEIVE_COMPLETE);
             break;
@@ -1411,6 +1419,11 @@ static void I2S_DMACallback(uint32_t event, int8_t peri_num, I2S_RESOURCES *I2S_
 
     /* Abort Occurred */
     if (event & ARM_DMA_EVENT_ABORT) {
+        if (peri_num == I2S_RES->dma_cfg->dma_tx.dma_periph_req) {
+            I2S_DMA_DisableEventRouter(&I2S_RES->dma_cfg->dma_tx);
+        } else if (peri_num == I2S_RES->dma_cfg->dma_rx.dma_periph_req) {
+            I2S_DMA_DisableEventRouter(&I2S_RES->dma_cfg->dma_rx);
+        }
         /*
          * There is no event for indicating error in SAI driver.
          * Let the application get timeout and restart the I2S.
