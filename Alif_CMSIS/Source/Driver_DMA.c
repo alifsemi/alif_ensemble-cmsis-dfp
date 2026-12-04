@@ -709,6 +709,9 @@ static int32_t DMA_Stop(DMA_Handle_Type *handle, DMA_RESOURCES *DMA)
     if (thread_status == DMA_THREAD_STATUS_STOPPED) {
         desc_info = dma_get_desc_info(dma_cfg, channel_num);
         transferred_count = DMA_GetTransferredCount(DMA, channel_num, desc_info);
+        dma_disable_interrupt(DMA->regs, event_index);
+        dma_clear_interrupt(DMA->regs, event_index);
+        NVIC_DisableIRQ((IRQn_Type) (DMA->irq_start + event_index));
         DMA_UnbindEventFromChannel(dma_cfg, event_index, channel_num);
         dma_release_channel(dma_cfg, channel_num);
         state->active          = 0U;
@@ -969,6 +972,7 @@ static int32_t DMA_Start(DMA_Handle_Type *handle, ARM_DMA_PARAMS *params, DMA_RE
                      LocalToGlobal(opcode_buf),
                      &go_opcode);
 
+    dma_clear_interrupt(DMA->regs, event_index);
     dma_enable_interrupt(DMA->regs, event_index);
 
     /* Disable it first */
