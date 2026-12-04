@@ -1414,9 +1414,11 @@ static void DMA_IRQHandler(uint8_t event_idx, DMA_RESOURCES *DMA)
     dma_config_info_t *dma_cfg = &DMA->cfg;
     DMA_HANDLE_STATE  *state;
     dma_desc_info_t   *desc_info;
-    ARM_DMA_SignalEvent_t cb_event;
-    int8_t              peri_num;
+    ARM_DMA_SignalEvent_t cb_event = (void *) 0;
+    int8_t            peri_num;
+    uint32_t          primask;
     uint8_t            channel_num;
+    uint8_t            do_callback = 0U;
 
     if (event_idx >= DMA_MAX_EVENTS) {
         return;
@@ -1437,24 +1439,31 @@ static void DMA_IRQHandler(uint8_t event_idx, DMA_RESOURCES *DMA)
     dma_clear_interrupt(DMA->regs, event_idx);
 
     desc_info = dma_get_desc_info(dma_cfg, channel_num);
-    cb_event  = DMA->cb_event[event_idx];
-    peri_num  = (int8_t) desc_info->periph_num;
-
     /* Invalidate the data from cache */
     DMA_InvalidateDCache(desc_info);
 
-    dma_disable_interrupt(DMA->regs, event_idx);
-    NVIC_DisableIRQ((IRQn_Type) (DMA->irq_start + event_idx));
-    DMA_UnbindEventFromChannel(dma_cfg, event_idx, channel_num);
-    dma_release_channel(dma_cfg, channel_num);
+    primask = DMA_CriticalSectionEnter();
 
-    state->active          = 0U;
-    state->channel_num     = DMA_INVALID_CHANNEL_NUM;
-    state->snapshot_valid  = 1U;
-    state->snapshot_count  = desc_info->total_len;
-    state->snapshot_status = ARM_DRIVER_OK;
+    state = &DMA->handle_state[event_idx];
+    if (state->active && (state->channel_num == channel_num)) {
+        dma_disable_interrupt(DMA->regs, event_idx);
+        NVIC_DisableIRQ((IRQn_Type) (DMA->irq_start + event_idx));
+        DMA_UnbindEventFromChannel(dma_cfg, event_idx, channel_num);
+        dma_release_channel(dma_cfg, channel_num);
 
-    if (cb_event) {
+        state->active          = 0U;
+        state->channel_num     = DMA_INVALID_CHANNEL_NUM;
+        state->snapshot_valid  = 1U;
+        state->snapshot_count  = desc_info->total_len;
+        state->snapshot_status = ARM_DRIVER_OK;
+        cb_event               = DMA->cb_event[event_idx];
+        peri_num               = (int8_t) desc_info->periph_num;
+        do_callback            = 1U;
+    }
+
+    DMA_CriticalSectionExit(primask);
+
+    if (do_callback && cb_event) {
         cb_event(ARM_DMA_EVENT_COMPLETE, peri_num);
     }
 }
@@ -1470,9 +1479,13 @@ static void DMA_AbortIRQHandler(DMA_RESOURCES *DMA)
     dma_config_info_t *dma_cfg = &DMA->cfg;
     DMA_HANDLE_STATE  *state;
     dma_desc_info_t   *desc_info;
+    ARM_DMA_SignalEvent_t cb_event;
     uint32_t           transferred_count;
+    uint32_t           primask;
+    int8_t             peri_num;
     uint8_t            channel_num;
     uint8_t            event_idx;
+    uint8_t            do_callback;
 
     /* Get Manager Fault Status */
     if (dma_manager_is_faulting(DMA->regs)) {
@@ -1492,20 +1505,32 @@ static void DMA_AbortIRQHandler(DMA_RESOURCES *DMA)
             DMA_InvalidateDCache(desc_info);
             transferred_count = DMA_GetTransferredCount(DMA, channel_num, desc_info);
             DMA_KillChannelIfRunning(DMA, channel_num);
+            cb_event = (void *) 0;
+            peri_num = 0;
+            do_callback = 0U;
 
-            dma_disable_interrupt(DMA->regs, event_idx);
-            NVIC_DisableIRQ((IRQn_Type) (DMA->irq_start + event_idx));
-            DMA_UnbindEventFromChannel(dma_cfg, event_idx, channel_num);
-            dma_release_channel(dma_cfg, channel_num);
+            primask = DMA_CriticalSectionEnter();
+
             state = &DMA->handle_state[event_idx];
-            state->active          = 0U;
-            state->channel_num     = DMA_INVALID_CHANNEL_NUM;
-            state->snapshot_valid  = 1U;
-            state->snapshot_count  = transferred_count;
-            state->snapshot_status = ARM_DMA_ERROR_FAULT;
+            if (state->active && (state->channel_num == channel_num)) {
+                dma_disable_interrupt(DMA->regs, event_idx);
+                NVIC_DisableIRQ((IRQn_Type) (DMA->irq_start + event_idx));
+                DMA_UnbindEventFromChannel(dma_cfg, event_idx, channel_num);
+                dma_release_channel(dma_cfg, channel_num);
+                state->active          = 0U;
+                state->channel_num     = DMA_INVALID_CHANNEL_NUM;
+                state->snapshot_valid  = 1U;
+                state->snapshot_count  = transferred_count;
+                state->snapshot_status = ARM_DMA_ERROR_FAULT;
+                cb_event               = DMA->cb_event[event_idx];
+                peri_num               = (int8_t) desc_info->periph_num;
+                do_callback            = 1U;
+            }
 
-            if (DMA->cb_event[event_idx]) {
-                DMA->cb_event[event_idx](ARM_DMA_EVENT_ABORT, (int8_t) desc_info->periph_num);
+            DMA_CriticalSectionExit(primask);
+
+            if (do_callback && cb_event) {
+                cb_event(ARM_DMA_EVENT_ABORT, peri_num);
             }
         }
     }
@@ -1522,21 +1547,33 @@ static void DMA_AbortIRQHandler(DMA_RESOURCES *DMA)
             DMA_InvalidateDCache(desc_info);
             transferred_count = DMA_GetTransferredCount(DMA, channel_num, desc_info);
             DMA_KillChannelIfRunning(DMA, channel_num);
+            cb_event = (void *) 0;
+            peri_num = 0;
+            do_callback = 0U;
 
-            dma_disable_interrupt(DMA->regs, event_idx);
-            dma_clear_interrupt(DMA->regs, event_idx);
-            NVIC_DisableIRQ((IRQn_Type) (DMA->irq_start + event_idx));
-            DMA_UnbindEventFromChannel(dma_cfg, event_idx, channel_num);
-            dma_release_channel(dma_cfg, channel_num);
+            primask = DMA_CriticalSectionEnter();
+
             state = &DMA->handle_state[event_idx];
-            state->active          = 0U;
-            state->channel_num     = DMA_INVALID_CHANNEL_NUM;
-            state->snapshot_valid  = 1U;
-            state->snapshot_count  = transferred_count;
-            state->snapshot_status = ARM_DMA_ERROR_FAULT;
+            if (state->active && (state->channel_num == channel_num)) {
+                dma_disable_interrupt(DMA->regs, event_idx);
+                dma_clear_interrupt(DMA->regs, event_idx);
+                NVIC_DisableIRQ((IRQn_Type) (DMA->irq_start + event_idx));
+                DMA_UnbindEventFromChannel(dma_cfg, event_idx, channel_num);
+                dma_release_channel(dma_cfg, channel_num);
+                state->active          = 0U;
+                state->channel_num     = DMA_INVALID_CHANNEL_NUM;
+                state->snapshot_valid  = 1U;
+                state->snapshot_count  = transferred_count;
+                state->snapshot_status = ARM_DMA_ERROR_FAULT;
+                cb_event               = DMA->cb_event[event_idx];
+                peri_num               = (int8_t) desc_info->periph_num;
+                do_callback            = 1U;
+            }
 
-            if (DMA->cb_event[event_idx]) {
-                DMA->cb_event[event_idx](ARM_DMA_EVENT_ABORT, (int8_t) desc_info->periph_num);
+            DMA_CriticalSectionExit(primask);
+
+            if (do_callback && cb_event) {
+                cb_event(ARM_DMA_EVENT_ABORT, peri_num);
             }
         }
     }
