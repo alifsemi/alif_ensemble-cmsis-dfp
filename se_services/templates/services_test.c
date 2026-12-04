@@ -31,6 +31,10 @@
 
 void test_crypto(uint32_t services_handle);
 
+extern void display_clock_info(uint32_t services_handle, const clock_get_t *clk);
+
+void test_key_management(uint32_t services_handle);
+
 /* forward tests */
 static uint32_t test_services_heartbeat(char *p_test_name, uint32_t services_handle);
 static uint32_t test_services_pinmux(char *p_test_name, uint32_t services_handle);
@@ -74,6 +78,8 @@ static uint32_t test_services_select_aclk_source(char *p_test_name, uint32_t ser
 static uint32_t test_services_set_divider(char *p_test_name, uint32_t services_handle);
 static uint32_t test_services_aclk_configure(char *p_test_name, uint32_t services_handle);
 
+static uint32_t test_services_vbat_clk_configure(char *p_test_name, uint32_t services_handle);
+static uint32_t test_services_get_clock_data(char *p_test_name, uint32_t services_handle);
 static uint32_t test_services_pll_deinit(char *p_test_name, uint32_t services_handle);
 static uint32_t test_services_pll_initialize(char *p_test_name, uint32_t services_handle);
 static uint32_t test_services_xtal_start(char *p_test_name, uint32_t services_handle); /*unused*/
@@ -110,9 +116,9 @@ static uint32_t test_services_verify_image(char *p_test_name, uint32_t services_
 #define EXTSYS0_RELEASE_ENABLE        0 /* Test BLE subsystem release on SPARK */
 #define VERIFY_IMAGE_ENABLE           0 /* Verify an image signed with a content certificate chain */
 
-#if defined(RTSS_HE)
+#if defined(M55_HE) || defined(RTSS_HE)
 #define CPU_STRING "M55_HE"
-#elif defined(RTSS_HP)
+#elif defined(M55_HP) || defined(RTSS_HP)
 #define CPU_STRING "M55_HP"
 #elif defined(A32)
 #define CPU_STRING "A32"
@@ -212,6 +218,8 @@ typedef enum {
     TEST_SET_DIVIDER,
     TEST_BOOT_RESET_SOC,
     TEST_ACLK_CONFIGURE,
+    TEST_GET_CLOCKS,
+    TEST_VBAT_CLK_CONFIGURE,
 
     TEST_PLL_XTAL,
     TEST_CLKPLL_START,
@@ -285,21 +293,24 @@ static services_test_t s_tests[TEST_COUNT] = {
     {test_services_boot_reset_soc, "Reset SOC               ", false},         /*43*/
     {test_services_aclk_configure, "Configure ACLK          ", false},         /*44*/
 
-    {test_services_pll_xtal, "Test PLL/XTAL sequences", false},     /*45*/
-    {test_services_clkpll_start, "Test CLK/PLL start     ", false}, /*46*/
-    {test_services_clkpll_stop, "Test CLK/PLL stop      ", false},  /*47*/
-    {test_services_xtal_start, "Test XTAL start        ", false},   /*48*/
-    {test_services_xtal_stop, "Test XTAL stop         ", false},    /*49*/
+    { test_services_vbat_clk_configure,      "Configure vbat clk      "    , false}, /*45*/
+    { test_services_get_clock_data,          "Get Clock configurations"    , false}, /*45*/
 
-    {test_services_cpu_boot_sequence, "Test CPU boot sequence ", false},        /*50*/
-    {test_services_dcdc_voltage, "DCDC voltage control   ", false},             /*51*/
-    {test_services_ldo_voltage, "LDO voltage control    ", false},              /*52*/
-    {test_services_power_setting, "Power Settings", false},                     /*53*/
-    {test_services_get_bus_frequencies, "Get BUS frequencies    ", false},      /*54*/
-    {test_services_get_eui, "Get EUI-48/EUI-64 extensions", false},             /*55*/
-    {test_services_get_device_id, "Get 64-bit unique Device ID ", false},       /*56*/
-    {test_services_get_ecc_public_key, "Get the device ECC public key", false}, /*57*/
-    {test_services_verify_image, "Verify an image        ", false},             /*58*/
+    {test_services_pll_xtal, "Test PLL/XTAL sequences", false}, /*46*/
+    {test_services_clkpll_start, "Test CLK/PLL start     ", false}, /*47*/
+    {test_services_clkpll_stop, "Test CLK/PLL stop      ", false}, /*48*/
+    {test_services_xtal_start, "Test XTAL start        ", false}, /*49*/
+    {test_services_xtal_stop, "Test XTAL stop         ", false}, /*50*/
+
+    {test_services_cpu_boot_sequence, "Test CPU boot sequence ", false},  /*51*/
+    {test_services_dcdc_voltage, "DCDC voltage control   ", false},  /*52*/
+    {test_services_ldo_voltage, "LDO voltage control    ", false},  /*53*/
+    {test_services_power_setting, "Power Settings", false},  /*54*/
+    {test_services_get_bus_frequencies, "Get BUS frequencies    ", false},  /*55*/
+    {test_services_get_eui, "Get EUI-48/EUI-64 extensions", false},  /*56*/
+    {test_services_get_device_id, "Get 64-bit unique Device ID ", false},  /*57*/
+    {test_services_get_ecc_public_key, "Get the device ECC public key", false}, /*58*/
+    {test_services_verify_image, "Verify an image        ", false}, /*59*/
 };
 
 static SERVICES_toc_data_t     toc_info;    /*!< Global to test harness */
@@ -530,7 +541,7 @@ static uint32_t test_services_crypto_trng64(char *p_test_name, uint32_t services
                rnd_value,
                service_error_code);
 
-    return error_code;
+    return ( error_code);
 }
 
 /**
@@ -581,7 +592,7 @@ static uint32_t test_services_crypto_lcs(char *p_test_name, uint32_t services_ha
                lcs_state,
                service_error_code);
 
-    return error_code;
+    return ( error_code);
 }
 
 /**
@@ -634,7 +645,7 @@ static uint32_t test_services_read_otp_illegal(char *p_test_name, uint32_t servi
     error_code = SERVICES_system_read_otp(services_handle, 0x00, &otp_value, &service_error_code);
     PRINT_TEST_RESULT;
 
-    return error_code;
+    return ( error_code);
 }
 
 static uint32_t test_services_heartbeat(char *p_test_name, uint32_t services_handle)
@@ -645,9 +656,9 @@ static uint32_t test_services_heartbeat(char *p_test_name, uint32_t services_han
 
     TEST_print(services_handle,
                "** TEST %s error_code=%s\n",
-               p_test_name,
+               p_test_name,                  \
                SERVICES_error_to_string(error_code));
-    return error_code;
+    return ( error_code);
 }
 
 /**
@@ -662,14 +673,14 @@ static uint32_t test_services_gettoc(char *p_test_name, uint32_t services_handle
     error_code =
         SERVICES_system_get_toc_number(services_handle, &number_of_tocs, &service_error_code);
     TEST_print(services_handle,
-               "** TEST %s error_code=%s Application TOC number = %d "
+               "** TEST %s error_code=%s Application TOC number = %d " \
                "service_resp=0x%08X\n",
                p_test_name,
                SERVICES_error_to_string(error_code),
                number_of_tocs,
                service_error_code);
 
-    return error_code;
+    return ( error_code);
 }
 
 /**
@@ -710,14 +721,11 @@ static uint32_t test_services_gettoc_data(char *p_test_name, uint32_t services_h
                service_error_code);
 
     TEST_print(services_handle,
-               "+------------------------------------------------------------------------------+"
-               "\n");
+          "+------------------------------------------------------------------------------+\n");
     TEST_print(services_handle,
-               "|   Name   |    CPU   |Load Address|Boot Address|Image Size|  Version  | Flags "
-               "|\n");
+          "|   Name   |    CPU   |Load Address|Boot Address|Image Size|  Version  | Flags |\n");
     TEST_print(services_handle,
-               "+------------------------------------------------------------------------------+"
-               "\n");
+          "+------------------------------------------------------------------------------+\n");
 
     for (each_toc = 0; each_toc < toc_info.number_of_toc_entries; each_toc++) {
         TEST_print(services_handle,
@@ -733,8 +741,7 @@ static uint32_t test_services_gettoc_data(char *p_test_name, uint32_t services_h
                    toc_info.toc_entry[each_toc].flags_string);
     }
     TEST_print(services_handle,
-               "+------------------------------------------------------------------------------+"
-               "\n");
+          "+------------------------------------------------------------------------------+\n");
 
     return error_code;
 }
@@ -1047,6 +1054,28 @@ static uint32_t test_services_get_device_data(char *p_test_name, uint32_t servic
     return error_code;
 }
 
+static uint32_t test_services_get_clock_data(char *p_test_name,
+                                             uint32_t services_handle)
+{
+  uint32_t error_code = SERVICES_REQ_SUCCESS;
+  uint32_t service_error_code;
+  clock_get_t all_clock;
+
+  service_error_code = SERVICES_clocks_get_data(services_handle,
+                                       &all_clock,
+                                       &error_code);
+
+  TEST_print(services_handle,
+             "** TEST %s  error_code=%s service_resp=0x%08X\n",
+             p_test_name,
+             SERVICES_error_to_string(error_code),
+             service_error_code);
+
+  display_clock_info(services_handle, (clock_get_t *)&all_clock);
+
+  return error_code;
+}
+
 static uint32_t test_services_ewic_config(char *p_test_name, uint32_t services_handle)
 {
     uint32_t error_code = SERVICES_REQ_SUCCESS;
@@ -1297,8 +1326,7 @@ static uint32_t test_services_mbedtls_aes(char *p_test_name, uint32_t services_h
     memcpy(iv, IV, sizeof(iv));
 
     TEST_print(services_handle,
-               "** TEST SERVICES_cryptocell_mbedtls_aes_init    error_code=%s "
-               "service_resp=0x%08X\n",
+             "** TEST SERVICES_cryptocell_mbedtls_aes_init    error_code=%s service_resp=0x%08X\n",
                SERVICES_error_to_string(error_code),
                service_error_code);
 
@@ -1311,8 +1339,7 @@ static uint32_t test_services_mbedtls_aes(char *p_test_name, uint32_t services_h
                                             KEY_SIZE,
                                             MBEDTLS_OP_ENCRYPT);
     TEST_print(services_handle,
-               "** TEST SERVICES_cryptocell_mbedtls_aes_set_key error_code=%s "
-               "service_resp=0x%08X\n",
+             "** TEST SERVICES_cryptocell_mbedtls_aes_set_key error_code=%s service_resp=0x%08X\n",
                SERVICES_error_to_string(error_code),
                service_error_code);
 
@@ -1331,8 +1358,7 @@ static uint32_t test_services_mbedtls_aes(char *p_test_name, uint32_t services_h
     memcpy(buf, CYPHER, sizeof(buf));
     memcpy(iv, IV, sizeof(iv));
     TEST_print(services_handle,
-               "** TEST SERVICES_cryptocell_mbedtls_aes_crypt   error_code=%s "
-               "service_resp=0x%08X\n",
+             "** TEST SERVICES_cryptocell_mbedtls_aes_crypt   error_code=%s service_resp=0x%08X\n",
                SERVICES_error_to_string(error_code),
                service_error_code);
     // decrypt
@@ -1345,8 +1371,7 @@ static uint32_t test_services_mbedtls_aes(char *p_test_name, uint32_t services_h
                                             KEY_SIZE,
                                             MBEDTLS_OP_DECRYPT);
     TEST_print(services_handle,
-               "** TEST SERVICES_cryptocell_mbedtls_aes_set_key error_code=%s "
-               "service_resp=0x%08X\n",
+             "** TEST SERVICES_cryptocell_mbedtls_aes_set_key error_code=%s service_resp=0x%08X\n",
                SERVICES_error_to_string(error_code),
                service_error_code);
 
@@ -1362,8 +1387,7 @@ static uint32_t test_services_mbedtls_aes(char *p_test_name, uint32_t services_h
                                           (uint32_t) buf,
                                           (uint32_t) buf);
     TEST_print(services_handle,
-               "** TEST SERVICES_cryptocell_mbedtls_aes_crypt   error_code=%s "
-               "service_resp=0x%08X\n",
+             "** TEST SERVICES_cryptocell_mbedtls_aes_crypt   error_code=%s service_resp=0x%08X\n",
                SERVICES_error_to_string(error_code),
                service_error_code);
 
@@ -1373,6 +1397,9 @@ static uint32_t test_services_mbedtls_aes(char *p_test_name, uint32_t services_h
 static uint32_t test_services_mbedtls_sha(char *p_test_name, uint32_t services_handle)
 {
     (void) (p_test_name);
+#if defined(BALLETTO_DEVICE)
+  (void)(services_handle);
+#else
 
     char    *test_payload = "SHA 256";
     uint32_t error_code   = SERVICES_REQ_SUCCESS;
@@ -1406,6 +1433,7 @@ static uint32_t test_services_mbedtls_sha(char *p_test_name, uint32_t services_h
                error_code);
 
     TEST_print(services_handle, "SHA256 sum: %s\n", print_buf);
+#endif
 
     return 0;
 }
@@ -1626,6 +1654,7 @@ static uint32_t test_services_aclk_configure(char *p_test_name, uint32_t service
     uint32_t service_error_code;
     uint32_t aclk_entry_delay_orig, aclk_force_st_orig;
     uint32_t aclk_entry_delay = 5, aclk_force_st = 0;
+  uint32_t lf_freq = 0, lf_src = 0;
 
     TEST_print(services_handle, "** TEST %s:\n", p_test_name);
 
@@ -1678,6 +1707,46 @@ static uint32_t test_services_aclk_configure(char *p_test_name, uint32_t service
                                 &aclk_entry_delay_orig,
                                 &service_error_code);
     TEST_print(services_handle, "ACLK Entry Delay: %d\n", aclk_entry_delay_orig);
+
+  SERVICES_clocks_setting_get(services_handle,
+                               CLOCK_SETTING_LF_FREQ, &lf_freq,
+                               &service_error_code);
+  TEST_print(services_handle, "LF Frequency: %d\n", lf_freq);
+
+  SERVICES_clocks_setting_get(services_handle,
+                              CLOCK_SETTING_LF_SOURCE, &lf_src,
+                              &service_error_code);
+  TEST_print(services_handle,"LF Source %s\n",
+             (lf_src == OSCILLATOR_SOURCE_RC) ?
+             "LFRC" : "LFXO");
+
+  return error_code;
+}
+
+/**
+ * @brief VBAT clock Configure test
+ */
+static uint32_t test_services_vbat_clk_configure(char *p_test_name, uint32_t services_handle)
+{
+  uint32_t error_code = SERVICES_REQ_SUCCESS;
+  uint32_t service_error_code;
+  uint32_t vbat_clk_st = 0;
+
+
+  TEST_print(services_handle, "** TEST %s:\n", p_test_name);
+
+  SERVICES_clocks_set_vbat_clk(services_handle,
+                               &vbat_clk_st,
+                               &service_error_code);
+
+  TEST_print(services_handle, "VBAT CLK status: %d\n", service_error_code);
+
+  vbat_clk_st = 1;
+  SERVICES_clocks_set_vbat_clk(services_handle,
+                           &vbat_clk_st,
+                           &service_error_code);
+
+  TEST_print(services_handle, "VBAT CLK status: %d\n", service_error_code);
 
     return error_code;
 }
@@ -2395,7 +2464,18 @@ void SERVICES_test(uint32_t services_handle)
 {
     TEST_init(services_handle);
 
+#ifdef ENABLE_KEY_MGMT_TESTS
+    test_key_management(services_handle);
+#else  /* All SERVICES tests are enabled */
+
     SERVICES_test_guts(services_handle);
     test_crypto(services_handle);
+#if defined(BALLETTO_DEVICE)
+  // Key Management is not supported on SPARK
+#else
+  test_key_management(services_handle);
+#endif
+#endif
 }
+
 

@@ -158,9 +158,13 @@ return ret;
 }
 
 /**
- * @brief Run the DMPU function, which processes an OEM assets package
+ * @brief Run DMPU on an APPASSET V1 or V2 package at the given address
+ *
+ * Maps to SERVICE_APPLICATION_DMPU_ID → cc_run_dmpu(). V2 packages (OSPI OTP,
+ * alt-boot, Secure Storage) are measured on the SE; the host does not pass a size.
+ *
  * @param services_handle
- * @param assets_address
+ * @param assets address
  * @param error_code
  * @return
  */
@@ -178,4 +182,55 @@ uint32_t SERVICES_application_dmpu(uint32_t services_handle,
                                          DEFAULT_TIMEOUT);
     *error_code            = p_svc->resp_error_code;
     return ret;
+}
+
+/**
+ * @brief Run DMPU with an explicit package size and automatic V1/V2 detection
+ * @param services_handle
+ * @param assets_address
+ * @param assets_size
+ * @param error_code
+ * @return request status
+ */
+uint32_t SERVICES_application_dmpu_sized(uint32_t services_handle,
+               uint32_t assets_address,
+               uint32_t assets_size,
+               uint32_t *error_code)
+{
+  dmpu_sized_svc_t *p_svc = (dmpu_sized_svc_t *)
+      SERVICES_prepare_packet_buffer(sizeof(dmpu_sized_svc_t));
+
+  p_svc->send_assets_addr = assets_address;
+  p_svc->send_assets_size = assets_size;
+
+  uint32_t ret = SERVICES_send_request(services_handle,
+                                       SERVICE_APPLICATION_DMPU_SIZED_ID,
+                                       DEFAULT_TIMEOUT);
+
+  *error_code = p_svc->resp_error_code;
+  return ret;
+}
+
+uint32_t SERVICES_application_configure_lpcmp(uint32_t services_handle,
+                                              uint8_t lpcmp_hyst, uint8_t lpcmp_in_m_sel,
+                                              uint8_t lpcmp_in_p_sel, uint8_t lpcmp_en,
+                                              uint8_t lpcmp_clk_sel, uint8_t lpcmp_clk32_en,
+                                              uint32_t *error_code)
+{
+  lp_cmp_configure_svc_t * p_svc = (lp_cmp_configure_svc_t *)
+      SERVICES_prepare_packet_buffer(sizeof(lp_cmp_configure_svc_t));
+
+  p_svc->comp_lp0_hyst = lpcmp_hyst;
+  p_svc->comp_lp0_in_m_sel = lpcmp_in_m_sel;
+  p_svc->comp_lp0_in_p_sel = lpcmp_in_p_sel;
+  p_svc->comp_lp_en = lpcmp_en;
+  p_svc->lpcomp_clk_sel = lpcmp_clk_sel;
+  p_svc->lpcomp_clk32k_en = lpcmp_clk32_en;
+
+  uint32_t ret = SERVICES_send_request(services_handle,
+                                       SERVICE_APPLICATION_LPCMP_CONFIGURE_ID,
+                                       DEFAULT_TIMEOUT);
+
+  *error_code = p_svc->resp_error_code;
+  return ret;
 }
