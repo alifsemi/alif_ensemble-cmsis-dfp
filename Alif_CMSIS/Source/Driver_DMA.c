@@ -1325,6 +1325,53 @@ static int32_t DMA_PowerControl(ARM_POWER_STATE state, DMA_RESOURCES *DMA)
 }
 
 /**
+ * \fn          void DMA_KillChannelIfRunning(DMA_RESOURCES *DMA, uint8_t channel_num)
+ * \brief       Kill the channel thread when it is not already stopped
+ * \param[in]   DMA  Pointer to DMA resources
+ * \param[in]   channel_num  DMA channel index
+ * \return      None
+ */
+static void DMA_KillChannelIfRunning(DMA_RESOURCES *DMA, uint8_t channel_num)
+{
+    dma_dbginst0_t    dma_dbginst0;
+    uint8_t           kill_opcode_buf = {0};
+    DMA_THREAD_STATUS thread_status;
+    uint32_t          primask;
+    dma_opcode_buf kill_opcode = {.buf = &kill_opcode_buf, .buf_size = DMA_OP_1BYTE_LEN, .off = 0};
+
+    primask = DMA_CriticalSectionEnter();
+
+    thread_status = dma_get_channel_status(DMA->regs, channel_num);
+    if (thread_status == DMA_THREAD_STATUS_STOPPED) {
+        DMA_CriticalSectionExit(primask);
+        return;
+    }
+
+    if (dma_debug_is_busy(DMA->regs)) {
+        DMA_CriticalSectionExit(primask);
+        return;
+    }
+
+    dma_construct_kill(&kill_opcode);
+
+    dma_dbginst0.dbginst0             = 0;
+    dma_dbginst0.dbginst0_b.ins_byte0 = kill_opcode_buf;
+    dma_dbginst0.dbginst0_b.chn_num   = channel_num;
+    dma_dbginst0.dbginst0_b.dbg_thrd  = true;
+
+    dma_execute(DMA->regs, dma_dbginst0.dbginst0, 0);
+
+    while (1) {
+        thread_status = dma_get_channel_status(DMA->regs, channel_num);
+        if (thread_status == DMA_THREAD_STATUS_STOPPED) {
+            break;
+        }
+    }
+
+    DMA_CriticalSectionExit(primask);
+}
+
+/**
   \fn          void DMA_IRQHandler(void)
   \brief       common DMA IRQ handler
   \param[in]   event_idx  Event index
@@ -1413,6 +1460,7 @@ static void DMA_AbortIRQHandler(DMA_RESOURCES *DMA)
             /* Invalidate the data from cache */
             DMA_InvalidateDCache(desc_info);
             transferred_count = DMA_GetTransferredCount(DMA, channel_num, desc_info);
+            DMA_KillChannelIfRunning(DMA, channel_num);
 
             dma_disable_interrupt(DMA->regs, event_idx);
             NVIC_DisableIRQ((IRQn_Type) (DMA->irq_start + event_idx));
@@ -1442,6 +1490,7 @@ static void DMA_AbortIRQHandler(DMA_RESOURCES *DMA)
             /* Invalidate the data from cache */
             DMA_InvalidateDCache(desc_info);
             transferred_count = DMA_GetTransferredCount(DMA, channel_num, desc_info);
+            DMA_KillChannelIfRunning(DMA, channel_num);
 
             dma_disable_interrupt(DMA->regs, event_idx);
             dma_clear_interrupt(DMA->regs, event_idx);
