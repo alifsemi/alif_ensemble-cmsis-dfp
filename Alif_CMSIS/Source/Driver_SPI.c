@@ -1568,6 +1568,9 @@ static void SPI_DMACallback(SPI_RESOURCES *SPI, uint32_t event, int8_t peri_num)
         case LPSPI_DMA_RX_PERIPH_REQ:
 #endif
             SPI->status.busy = 0;
+            if (SPI->transfer.mode == SPI_TMOD_TX_AND_RX) {
+                SPI_DMA_DisableEventRouter(&SPI->dma_cfg->dma_tx);
+            }
             SPI_DMA_DisableEventRouter(&SPI->dma_cfg->dma_rx);
             SPI->cb_event(ARM_SPI_EVENT_TRANSFER_COMPLETE);
             break;
