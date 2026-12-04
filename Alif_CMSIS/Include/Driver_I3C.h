@@ -22,7 +22,8 @@ extern "C" {
 
 /* I3C Control Codes: Bus mode */
 #define I3C_MASTER_SET_BUS_MODE (1UL << 0)  ///< Set bus mode to pure i3c, mixed i3c + i2c fast etc.
-#define I3C_SLAVE_SET_ADDR      (1UL << 1)  ///< Set slave addr and initialize slave; arg: slave address
+#define I3C_SLAVE_SET_ADDR      (1UL << 1)  ///< Set slave addr and initialize slave.This control code will be
+                                            ///< deprecated in the next release; use I3C_SLAVE_INIT instead.
 #define I3C_MASTER_SET_SLAVE_NACK_RETRY_COUNT                                                      \
     (1UL << 2)  ///< Set retry count to communicate to the slave that nacked the comm. Ref: Slave
                 ///< Nack retry count Control arguments
@@ -44,6 +45,8 @@ extern "C" {
 #define I3C_SLAVE_SET_PID     (1UL << 12)  ///< Set MIPI I3C Slave's 48-bit Provisional ID
 #define I3C_MASTER_BUS_RESET                                                                       \
     (1UL << 13)  ///< Reset the bus; arg: ref "I3C Control arguments: For Bus Reset arguments"
+#define I3C_SLAVE_INIT                                                                         \
+    (1UL << 14)  ///< Set the slave address and initialize the slave.
 
 /* I3C Control Codes: Bus mode arguments
  * Topology (mixed) vs I3C SCL profile (SLOW/NORMAL) are separate.
@@ -60,12 +63,29 @@ extern "C" {
 #define I3C_BUS_MODE_MIXED_FAST_I2C_FM_SPEED_400_KBPS I3C_BUS_MODE_MIXED_FAST
 #define I3C_BUS_MODE_MIXED_SLOW_I2C_SS_SPEED_100_KBPS I3C_BUS_MODE_I2C_SS
 
+/* I3C Control arguments: For Slave configuration */
+
+/* Slave address: Bits 0-6 */
+#define I3C_SLAVE_ADDR_Pos           0U
+#define I3C_SLAVE_ADDR_Msk           (0x7FU << I3C_SLAVE_ADDR_Pos)
+#define I3C_SLAVE_ADDR(x)            ((x) & I3C_SLAVE_ADDR_Msk)
+
+/* Slave Adaptive I2C/I3C mode: Bits 8-15 */
+#define I3C_SLAVE_ADAPTIVE_MODE_Pos  8U
+#define I3C_SLAVE_ADAPTIVE_MODE_Msk  (0xFFU << I3C_SLAVE_ADAPTIVE_MODE_Pos)
+#define I3C_SLAVE_ADAPTIVE_MODE_EN   (1U << I3C_SLAVE_ADAPTIVE_MODE_Pos)
+
+/* Slave Hot-Join request: Bits 16-23 */
+#define I3C_SLAVE_HOT_JOIN_Pos       16U
+#define I3C_SLAVE_HOT_JOIN_Msk       (0xFFU << I3C_SLAVE_HOT_JOIN_Pos)
+#define I3C_SLAVE_HOT_JOIN_EN        (1U << I3C_SLAVE_HOT_JOIN_Pos)
+
+
 /* I3C Control arguments: For Slave Nack retry count */
 #define I3C_SLAVE_NACK_RETRY_COUNT_Pos 8U
 #define I3C_SLAVE_NACK_RETRY_COUNT_Msk (3U << I3C_SLAVE_NACK_RETRY_COUNT_Pos)
 #define I3C_SLAVE_NACK_RETRY_COUNT(x)                                                              \
     ((x << I3C_SLAVE_NACK_RETRY_COUNT_Pos) & I3C_SLAVE_NACK_RETRY_COUNT_Msk)  ///< x: 0-3
-#define I3C_SLAVE_ADDR(x)                       (x & (0x7FU))
 
 /* I3C Control arguments: For Bus Reset arguments */
 #define I3C_BUS_RESET_SCL_LOW_TIMEOUT_COUNT_Pos 8U
