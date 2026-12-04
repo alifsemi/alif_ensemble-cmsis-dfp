@@ -36,6 +36,11 @@
 #endif
 
 #define ARM_DMA_DRV_VERSION ARM_DRIVER_VERSION_MAJOR_MINOR(2, 2) /*!< DMA Driver Version */
+#define DMA_EVENT_MAP_FREE      0xFFU
+#define DMA_EVENT_MAP_RESERVED  0xFEU
+#define DMA_INVALID_CHANNEL_NUM 0xFFU
+#define DMA_EVENT_NUM_BITS      5U
+#define DMA_EVENT_NUM_MASK      ((1U << DMA_EVENT_NUM_BITS) - 1U)
 
 static const ARM_DRIVER_VERSION DriverVersion = {ARM_DMA_API_VERSION, ARM_DMA_DRV_VERSION};
 
@@ -89,6 +94,265 @@ static DMA_RESOURCES DMALOCAL = {
     .instance           = DMA_INSTANCE_LOCAL,
 };
 #endif
+
+/**
+ * \fn          void DMA_HandleStateInit(DMA_RESOURCES *DMA)
+ * \brief       Initialize DMA handle state table
+ * \param[in]   DMA  Pointer to DMA resources
+ * \return      None
+ */
+static void DMA_HandleStateInit(DMA_RESOURCES *DMA)
+{
+    uint8_t count;
+
+    for (count = 0; count < DMA_MAX_EVENTS; count++) {
+        DMA->handle_state[count].in_use          = 0U;
+        DMA->handle_state[count].handle_epoch    = 0U;
+        DMA->handle_state[count].active          = 0U;
+        DMA->handle_state[count].channel_num     = DMA_INVALID_CHANNEL_NUM;
+        DMA->handle_state[count].swap_size       = 0U;
+        DMA->handle_state[count].swap_size_valid = 0U;
+        DMA->handle_state[count].snapshot_valid  = 0U;
+        DMA->handle_state[count].channel_flags   = 0U;
+        DMA->handle_state[count].snapshot_count  = 0U;
+        DMA->handle_state[count].snapshot_status = ARM_DRIVER_OK;
+        DMA->handle_state[count].user_mcode      = (void *) 0;
+    }
+}
+
+/**
+ * \fn          int32_t DMA_GetHandleEventIndex(DMA_Handle_Type handle,
+ *                                              DMA_RESOURCES  *DMA,
+ *                                              uint8_t        *event_index)
+ * \brief       Decode and validate handle, and return event index
+ * \param[in]   handle       DMA handle
+ * \param[in]   DMA          Pointer to DMA resources
+ * \param[out]  event_index  Pointer to decoded DMA event index
+ * \return      \ref execution_status
+ */
+static int32_t DMA_GetHandleEventIndex(DMA_Handle_Type handle,
+                                    DMA_RESOURCES *DMA, uint8_t *event_index)
+{
+    DMA_HANDLE_STATE *state;
+    uint8_t           handle_epoch;
+    uint8_t           idx;
+    uint32_t          handle_epoch_raw;
+    uint32_t          handle_u32;
+
+    if (handle < 0) {
+        return ARM_DMA_ERROR_HANDLE;
+    }
+
+    handle_u32   = (uint32_t) handle;
+    idx          = (uint8_t) (handle_u32 & DMA_EVENT_NUM_MASK);
+    handle_epoch_raw = (handle_u32 >> DMA_EVENT_NUM_BITS);
+
+    if (handle_epoch_raw > 0xFFU) {
+        return ARM_DMA_ERROR_HANDLE;
+    }
+
+    handle_epoch = (uint8_t) handle_epoch_raw;
+
+    if ((idx >= DMA_MAX_EVENTS) || (handle_epoch == 0U)) {
+        return ARM_DMA_ERROR_HANDLE;
+    }
+
+    state = &DMA->handle_state[idx];
+    if ((!state->in_use) || (state->handle_epoch != handle_epoch)) {
+        return ARM_DMA_ERROR_HANDLE;
+    }
+
+    *event_index = idx;
+    return ARM_DRIVER_OK;
+}
+
+/**
+ * \fn          void DMA_HandleStateMarkAllocate(DMA_RESOURCES *DMA,
+ *                                               uint8_t        event_index)
+ * \brief       Mark handle state on allocate
+ * \param[in]   DMA         Pointer to DMA resources
+ * \param[in]   event_index DMA event index
+ * \return      None
+ */
+static void DMA_HandleStateMarkAllocate(DMA_RESOURCES *DMA, uint8_t event_index)
+{
+    DMA_HANDLE_STATE *state = &DMA->handle_state[event_index];
+
+    state->in_use        = 1U;
+    state->active        = 0U;
+    state->channel_num   = DMA_INVALID_CHANNEL_NUM;
+    state->snapshot_valid = 0U;
+    state->snapshot_count = 0U;
+    state->snapshot_status = ARM_DRIVER_OK;
+    state->handle_epoch++;
+    if (state->handle_epoch == 0U) {
+        state->handle_epoch = 1U;
+    }
+}
+
+/**
+ * \fn          void DMA_HandleStateMarkDeAllocate(DMA_RESOURCES *DMA,
+ *                                                 uint8_t        event_index)
+ * \brief       Mark handle state on deallocate
+ * \param[in]   DMA         Pointer to DMA resources
+ * \param[in]   event_index DMA event index
+ * \return      None
+ */
+static void DMA_HandleStateMarkDeAllocate(DMA_RESOURCES *DMA, uint8_t event_index)
+{
+    DMA_HANDLE_STATE *state = &DMA->handle_state[event_index];
+
+    state->in_use           = 0U;
+    state->active           = 0U;
+    state->channel_num      = DMA_INVALID_CHANNEL_NUM;
+    state->swap_size        = 0U;
+    state->swap_size_valid  = 0U;
+    state->snapshot_valid   = 0U;
+    state->channel_flags    = 0U;
+    state->snapshot_count   = 0U;
+    state->snapshot_status  = ARM_DRIVER_OK;
+    state->user_mcode       = (void *) 0;
+    state->handle_epoch++;
+    if (state->handle_epoch == 0U) {
+        state->handle_epoch = 1U;
+    }
+}
+
+/**
+ * \fn          uint32_t DMA_CriticalSectionEnter(void)
+ * \brief       Save PRIMASK and enter critical section
+ * \return      Saved PRIMASK value
+ */
+static uint32_t DMA_CriticalSectionEnter(void)
+{
+    uint32_t primask = __get_PRIMASK();
+
+    __disable_irq();
+    return primask;
+}
+
+/**
+ * \fn          void DMA_CriticalSectionExit(uint32_t primask)
+ * \brief       Exit critical section and restore PRIMASK
+ * \param[in]   primask  Saved PRIMASK value
+ * \return      None
+ */
+static void DMA_CriticalSectionExit(uint32_t primask)
+{
+    __set_PRIMASK(primask);
+}
+
+/**
+ * \fn          int8_t DMA_ReserveEventSlot(dma_config_info_t *dma_cfg)
+ * \brief       Reserve a free DMA event slot
+ * \param[in]   dma_cfg  Pointer to DMA configuration
+ * \return      Reserved event index, -1 if unavailable
+ */
+static int8_t DMA_ReserveEventSlot(dma_config_info_t *dma_cfg)
+{
+    uint8_t event_index;
+
+    for (event_index = 0; event_index < DMA_MAX_EVENTS; event_index++) {
+        if (dma_cfg->event_map[event_index] == DMA_EVENT_MAP_FREE) {
+            dma_cfg->event_map[event_index] = DMA_EVENT_MAP_RESERVED;
+            return (int8_t) event_index;
+        }
+    }
+
+    return -1;
+}
+
+/**
+ * \fn          void DMA_ReleaseEventSlot(dma_config_info_t *dma_cfg,
+ *                                        uint8_t            event_index)
+ * \brief       Release a DMA event slot
+ * \param[in]   dma_cfg      Pointer to DMA configuration
+ * \param[in]   event_index  DMA event index
+ * \return      None
+ */
+static void DMA_ReleaseEventSlot(dma_config_info_t *dma_cfg, uint8_t event_index)
+{
+    dma_cfg->event_map[event_index] = DMA_EVENT_MAP_FREE;
+}
+
+/**
+ * \fn          void DMA_BindEventToChannel(dma_config_info_t *dma_cfg,
+ *                                          uint8_t            event_index,
+ *                                          uint8_t            channel_num)
+ * \brief       Bind DMA event slot to channel
+ * \param[in]   dma_cfg      Pointer to DMA configuration
+ * \param[in]   event_index  DMA event index
+ * \param[in]   channel_num  DMA channel
+ * \return      None
+ */
+static void DMA_BindEventToChannel(dma_config_info_t *dma_cfg,
+                                    uint8_t event_index, uint8_t channel_num)
+{
+    dma_cfg->event_map[event_index] = channel_num;
+    dma_cfg->channel_thread[channel_num].channel_info.event_index = event_index;
+}
+
+/**
+ * \fn          void DMA_UnbindEventFromChannel(dma_config_info_t *dma_cfg,
+ *                                              uint8_t            event_index,
+ *                                              uint8_t            channel_num)
+ * \brief       Unbind DMA event slot from channel
+ * \param[in]   dma_cfg      Pointer to DMA configuration
+ * \param[in]   event_index  DMA event index
+ * \param[in]   channel_num  DMA channel
+ * \return      None
+ */
+static void DMA_UnbindEventFromChannel(dma_config_info_t *dma_cfg,
+                                    uint8_t event_index, uint8_t channel_num)
+{
+    if (dma_cfg->event_map[event_index] == channel_num) {
+        dma_cfg->event_map[event_index] = DMA_EVENT_MAP_RESERVED;
+    }
+
+    dma_cfg->channel_thread[channel_num].channel_info.event_index = DMA_EVENT_MAP_FREE;
+}
+
+/**
+ * \fn          void DMA_ReleaseHandleChannel(DMA_RESOURCES *DMA,
+ *                                            uint8_t        event_index)
+ * \brief       Unbind and release the channel owned by a handle
+ * \param[in]   DMA          Pointer to DMA resources
+ * \param[in]   event_index  DMA event index
+ * \return      None
+ */
+static void DMA_ReleaseHandleChannel(DMA_RESOURCES *DMA, uint8_t event_index)
+{
+    dma_config_info_t *dma_cfg = &DMA->cfg;
+    DMA_HANDLE_STATE  *state   = &DMA->handle_state[event_index];
+
+    DMA_UnbindEventFromChannel(dma_cfg, event_index, state->channel_num);
+    dma_release_channel(dma_cfg, state->channel_num);
+    state->active      = 0U;
+    state->channel_num = DMA_INVALID_CHANNEL_NUM;
+}
+
+/**
+ * \fn          void DMA_RetireTransfer(DMA_RESOURCES *DMA,
+ *                                      uint8_t        event_index,
+ *                                      uint32_t       count,
+ *                                      int32_t        status)
+ * \brief       Release the handle's channel and snapshot the transfer result
+ * \param[in]   DMA          Pointer to DMA resources
+ * \param[in]   event_index  DMA event index
+ * \param[in]   count        Number of bytes transferred
+ * \param[in]   status       Transfer status reported by GetStatus
+ * \return      None
+ */
+static void DMA_RetireTransfer(DMA_RESOURCES *DMA, uint8_t event_index,
+                               uint32_t count, int32_t status)
+{
+    DMA_HANDLE_STATE *state = &DMA->handle_state[event_index];
+
+    DMA_ReleaseHandleChannel(DMA, event_index);
+    state->snapshot_valid  = 1U;
+    state->snapshot_count  = count;
+    state->snapshot_status = status;
+}
 
 /**
   \fn          ARM_DRIVER_VERSION DMA_GetVersion(void)
@@ -155,6 +419,35 @@ static void DMA_InitDescDefaults(uint8_t channel_num, DMA_RESOURCES *DMA)
 }
 
 /**
+ * \fn          uint32_t DMA_GetTransferredCount(DMA_RESOURCES *DMA,
+ *                                               uint8_t         channel_num,
+ *                                               dma_desc_info_t *desc)
+ * \brief       Get transferred byte count for an active DMA channel
+ * \param[in]   DMA         Pointer to DMA resources
+ * \param[in]   channel_num DMA channel
+ * \param[in]   desc        Pointer to DMA descriptor information
+ * \return      Number of bytes transferred
+ */
+static uint32_t DMA_GetTransferredCount(DMA_RESOURCES *DMA,
+                                    uint8_t channel_num, dma_desc_info_t *desc)
+{
+    uint32_t curr_addr = 0U;
+
+    if ((desc->direction == DMA_TRANSFER_MEM_TO_DEV) ||
+        (desc->direction == DMA_TRANSFER_MEM_TO_MEM)) {
+        curr_addr = dma_get_channel_src_addr(DMA->regs, channel_num);
+        return (curr_addr - desc->src_addr);
+    }
+
+    if (desc->direction == DMA_TRANSFER_DEV_TO_MEM) {
+        curr_addr = dma_get_channel_dest_addr(DMA->regs, channel_num);
+        return (curr_addr - desc->dst_addr);
+    }
+
+    return 0U;
+}
+
+/**
   \fn          int32_t DMA_GetEndianSwapSize(ARM_DMA_ESS_Type swap_size,
                                              uint8_t *ess)
   \brief       Get the endian swap size value
@@ -189,69 +482,74 @@ static int32_t DMA_GetEndianSwapSize(ARM_DMA_ESS_Type swap_size, uint8_t *ess)
 }
 
 /**
-  \fn          int32_t DMA_CopyDesc(uint8_t         channel_num,
-                                    ARM_DMA_PARAMS *params,
-                                    DMA_RESOURCES  *DMA)
-  \brief       Copy the descriptor information
-  \param[in]   channel_num  DMA channel
-  \param[in]   params  Descriptor information
-  \param[in]   DMA  Pointer to DMA resources
+  \fn          int32_t DMA_PrepareDesc(ARM_DMA_PARAMS  *params,
+                                       uint32_t         channel_flags,
+                                       dma_desc_info_t *dma_desc)
+  \brief       Validate the transfer parameters and build the descriptor
+  \param[in]   params         Descriptor information
+  \param[in]   channel_flags  Handle channel flags
+  \param[out]  dma_desc       Descriptor to be filled
   \return      \ref execution_status
 */
-static int32_t DMA_CopyDesc(uint8_t channel_num, ARM_DMA_PARAMS *params, DMA_RESOURCES *DMA)
+static int32_t DMA_PrepareDesc(ARM_DMA_PARAMS *params, uint32_t channel_flags,
+                               dma_desc_info_t *dma_desc)
 {
-    dma_config_info_t *dma_cfg = &DMA->cfg;
-    dma_desc_info_t    dma_desc;
+    bool user_mcode = (channel_flags & DMA_CHANNEL_FLAG_USE_USER_MCODE) != 0U;
 
-    if (((1 << params->burst_size) > DMA_MAX_BURST_SIZE) ||
-        (params->burst_len > DMA_MAX_BURST_LEN) || (!params->burst_len) || (!params->cb_event) ||
-        (!params->num_bytes)) {
+    memset((void *) dma_desc, 0, sizeof(*dma_desc));
+
+    if ((!user_mcode) &&
+        (((1 << params->burst_size) > DMA_MAX_BURST_SIZE) ||
+         (params->burst_len > DMA_MAX_BURST_LEN) || (!params->burst_len) ||
+         (!params->cb_event) || (!params->num_bytes))) {
         return ARM_DRIVER_ERROR_PARAMETER;
     }
 
     if (params->dir == ARM_DMA_MEM_TO_MEM) {
-        dma_desc.direction = DMA_TRANSFER_MEM_TO_MEM;
+        dma_desc->direction = DMA_TRANSFER_MEM_TO_MEM;
     } else if (params->dir == ARM_DMA_MEM_TO_DEV) {
-        dma_desc.direction = DMA_TRANSFER_MEM_TO_DEV;
+        dma_desc->direction = DMA_TRANSFER_MEM_TO_DEV;
     } else if (params->dir == ARM_DMA_DEV_TO_MEM) {
-        dma_desc.direction = DMA_TRANSFER_DEV_TO_MEM;
+        dma_desc->direction = DMA_TRANSFER_DEV_TO_MEM;
     } else {
         return ARM_DRIVER_ERROR_PARAMETER;
     }
 
-    if ((dma_desc.direction == DMA_TRANSFER_DEV_TO_MEM) ||
-        (dma_desc.direction == DMA_TRANSFER_MEM_TO_DEV)) {
+    if ((dma_desc->direction == DMA_TRANSFER_DEV_TO_MEM) ||
+        (dma_desc->direction == DMA_TRANSFER_MEM_TO_DEV)) {
         if (params->peri_reqno >= DMA_MAX_PERIPH_REQ) {
             return ARM_DRIVER_ERROR_PARAMETER;
         }
     }
 
-    dma_desc.periph_num = (uint8_t) params->peri_reqno;
-    dma_desc.dst_addr   = LocalToGlobal(params->dst_addr);
-    dma_desc.src_addr   = LocalToGlobal(params->src_addr);
-    dma_desc.dst_blen   = params->burst_len;
-    dma_desc.src_blen   = params->burst_len;
-    dma_desc.total_len  = params->num_bytes;
+    dma_desc->periph_num = (uint8_t) params->peri_reqno;
+    dma_desc->dst_addr   = LocalToGlobal(params->dst_addr);
+    dma_desc->src_addr   = LocalToGlobal(params->src_addr);
+    dma_desc->total_len  = params->num_bytes;
 
-    dma_desc.dst_bsize  = params->burst_size;
+    if (user_mcode) {
+        return ARM_DRIVER_OK;
+    }
+
+    dma_desc->dst_blen   = params->burst_len;
+    dma_desc->src_blen   = params->burst_len;
+    dma_desc->dst_bsize  = params->burst_size;
 
     if (params->dir == ARM_DMA_MEM_TO_MEM) {
-        while ((dma_desc.dst_addr | dma_desc.src_addr | dma_desc.total_len) &
-               ((1 << dma_desc.dst_bsize) - 1))
+        while ((dma_desc->dst_addr | dma_desc->src_addr | dma_desc->total_len) &
+               ((1 << dma_desc->dst_bsize) - 1))
         {
-            dma_desc.dst_bsize = dma_desc.dst_bsize - 1;
+            dma_desc->dst_bsize = dma_desc->dst_bsize - 1;
         }
     } else {
-        if ((dma_desc.dst_addr | dma_desc.src_addr | dma_desc.total_len) &
-            ((1 << dma_desc.dst_bsize) - 1))
+        if ((dma_desc->dst_addr | dma_desc->src_addr | dma_desc->total_len) &
+            ((1 << dma_desc->dst_bsize) - 1))
         {
             return ARM_DMA_ERROR_UNALIGNED;
         }
     }
 
-    dma_desc.src_bsize = dma_desc.dst_bsize;
-
-    dma_copy_desc_info(dma_cfg, channel_num, &dma_desc);
+    dma_desc->src_bsize = dma_desc->dst_bsize;
 
     return ARM_DRIVER_OK;
 }
@@ -291,16 +589,18 @@ __STATIC_INLINE void DMA_CleanDCache(dma_desc_info_t *desc_info)
 /**
   \fn          int32_t DMA_DeAllocate(DMA_Handle_Type *handle,
                                       DMA_RESOURCES   *DMA)
-  \brief       DeAllocate DMA channel
-  \param[in]   handle  Pointer to DMA channel number
+  \brief       DeAllocate DMA handle
+  \param[in]   handle  Pointer to DMA handle
   \param[in]   DMA  Pointer to DMA resources
   \return      \ref execution_status
 */
 __STATIC_INLINE int32_t DMA_DeAllocate(DMA_Handle_Type *handle, DMA_RESOURCES *DMA)
 {
     dma_config_info_t *dma_cfg = &DMA->cfg;
+    DMA_HANDLE_STATE  *state;
+    uint32_t           primask;
     uint8_t            event_index;
-    uint8_t            channel_num;
+    int32_t            ret;
 
     if (!DMA->state.powered) {
         return ARM_DRIVER_ERROR;
@@ -310,31 +610,29 @@ __STATIC_INLINE int32_t DMA_DeAllocate(DMA_Handle_Type *handle, DMA_RESOURCES *D
         return ARM_DRIVER_ERROR_PARAMETER;
     }
 
-    if ((*handle > DMA_MAX_CHANNELS) || (*handle < 0)) {
-        return ARM_DMA_ERROR_HANDLE;
+    primask = DMA_CriticalSectionEnter();
+
+    ret = DMA_GetHandleEventIndex(*handle, DMA, &event_index);
+    if (ret) {
+        DMA_CriticalSectionExit(primask);
+        return ret;
     }
+    state = &DMA->handle_state[event_index];
 
-    __disable_irq();
-
-    channel_num = (uint8_t) *handle;
-
-    /* If the Channel is busy then return error so that app can call Stop */
-    if (dma_get_channel_status(DMA->regs, channel_num) != DMA_THREAD_STATUS_STOPPED) {
-        __enable_irq();
+    if (state->active) {
+        DMA_CriticalSectionExit(primask);
         return ARM_DRIVER_ERROR_BUSY;
     }
-
-    event_index = dma_get_event_index(dma_cfg, channel_num);
 
     NVIC_DisableIRQ((IRQn_Type) (DMA->irq_start + event_index));
 
     DMA->cb_event[event_index] = (void *) 0;
 
-    dma_release_event(dma_cfg, event_index);
-    dma_release_channel(dma_cfg, channel_num);
+    DMA_ReleaseEventSlot(dma_cfg, event_index);
+    DMA_HandleStateMarkDeAllocate(DMA, event_index);
 
     *handle = -1;
-    __enable_irq();
+    DMA_CriticalSectionExit(primask);
 
     return ARM_DRIVER_OK;
 }
@@ -343,8 +641,8 @@ __STATIC_INLINE int32_t DMA_DeAllocate(DMA_Handle_Type *handle, DMA_RESOURCES *D
   \fn          int32_t DMA_GetStatus(DMA_Handle_Type *handle,
                                      uint32_t        *count,
                                      DMA_RESOURCES   *DMA)
-  \brief       Status of a DMA channel
-  \param[in]   handle  Pointer to DMA channel number
+  \brief       Status of a DMA handle
+  \param[in]   handle  Pointer to DMA handle
   \param[in]   count  Pointer to number of bytes
   \param[in]   DMA  Pointer to DMA resources
   \return      \ref execution_status
@@ -352,10 +650,13 @@ __STATIC_INLINE int32_t DMA_DeAllocate(DMA_Handle_Type *handle, DMA_RESOURCES *D
 static int32_t DMA_GetStatus(DMA_Handle_Type *handle, uint32_t *count, DMA_RESOURCES *DMA)
 {
     dma_config_info_t *dma_cfg = &DMA->cfg;
+    DMA_HANDLE_STATE  *state;
     dma_desc_info_t   *desc;
-    uint32_t           curr_addr;
+    uint32_t           primask;
+    uint8_t            event_index;
     uint8_t            channel_num;
     DMA_THREAD_STATUS  thread_status;
+    int32_t            ret;
 
     if (!DMA->state.powered) {
         return ARM_DRIVER_ERROR;
@@ -365,56 +666,66 @@ static int32_t DMA_GetStatus(DMA_Handle_Type *handle, uint32_t *count, DMA_RESOU
         return ARM_DRIVER_ERROR_PARAMETER;
     }
 
-    if ((*handle > DMA_MAX_CHANNELS) || (*handle < 0)) {
-        return ARM_DMA_ERROR_HANDLE;
+    primask = DMA_CriticalSectionEnter();
+
+    ret = DMA_GetHandleEventIndex(*handle, DMA, &event_index);
+    if (ret) {
+        DMA_CriticalSectionExit(primask);
+        return ret;
     }
 
-    __disable_irq();
+    state = &DMA->handle_state[event_index];
+    if (!state->active) {
+        *count = state->snapshot_count;
+        ret    = state->snapshot_valid ? state->snapshot_status : ARM_DRIVER_OK;
+        DMA_CriticalSectionExit(primask);
+        return ret;
+    }
 
-    channel_num = (uint8_t) *handle;
+    channel_num = state->channel_num;
 
     desc        = dma_get_desc_info(dma_cfg, channel_num);
-
-    if ((desc->direction == DMA_TRANSFER_MEM_TO_DEV) ||
-        (desc->direction == DMA_TRANSFER_MEM_TO_MEM))
-    {
-        curr_addr = dma_get_channel_src_addr(DMA->regs, channel_num);
-        *count    = curr_addr - desc->src_addr;
-    } else if ((desc->direction == DMA_TRANSFER_DEV_TO_MEM) ||
-               (desc->direction == DMA_TRANSFER_MEM_TO_MEM))
-    {
-        curr_addr = dma_get_channel_dest_addr(DMA->regs, channel_num);
-        *count    = curr_addr - desc->dst_addr;
-    }
+    *count      = DMA_GetTransferredCount(DMA, channel_num, desc);
 
     thread_status = dma_get_channel_status(DMA->regs, channel_num);
     if ((thread_status == DMA_THREAD_STATUS_FAULTING_COMPLETING) ||
         (thread_status == DMA_THREAD_STATUS_FAULTING))
     {
-        __enable_irq();
+        state->snapshot_count  = *count;
+        state->snapshot_status = ARM_DMA_ERROR_FAULT;
+        state->snapshot_valid  = 1U;
+        DMA_CriticalSectionExit(primask);
         return ARM_DMA_ERROR_FAULT;
     }
 
-    __enable_irq();
+    state->snapshot_count  = *count;
+    state->snapshot_status = ARM_DRIVER_OK;
+    state->snapshot_valid  = 1U;
+
+    DMA_CriticalSectionExit(primask);
     return ARM_DRIVER_OK;
 }
 
 /**
   \fn          int32_t DMA_Stop(DMA_Handle_Type *handle, DMA_RESOURCES *DMA)
   \brief       Stop a DMA channel
-  \param[in]   handle  Pointer to DMA channel number
+  \param[in]   handle  Pointer to DMA handle
   \param[in]   DMA  Pointer to DMA resources
   \return      \ref execution_status
 */
 static int32_t DMA_Stop(DMA_Handle_Type *handle, DMA_RESOURCES *DMA)
 {
     dma_config_info_t *dma_cfg = &DMA->cfg;
+    DMA_HANDLE_STATE  *state;
     dma_dbginst0_t     dma_dbginst0;
     dma_desc_info_t   *desc_info;
     uint8_t            kill_opcode_buf = {0};
-    uint8_t            channel_num;
     uint8_t            event_index;
+    uint8_t            channel_num;
     DMA_THREAD_STATUS  thread_status;
+    uint32_t           primask;
+    uint32_t           transferred_count;
+    int32_t            ret;
     dma_opcode_buf kill_opcode = {.buf = &kill_opcode_buf, .buf_size = DMA_OP_1BYTE_LEN, .off = 0};
 
     if (!DMA->state.powered) {
@@ -425,23 +736,36 @@ static int32_t DMA_Stop(DMA_Handle_Type *handle, DMA_RESOURCES *DMA)
         return ARM_DRIVER_ERROR_PARAMETER;
     }
 
-    if ((*handle > DMA_MAX_CHANNELS) || (*handle < 0)) {
-        return ARM_DMA_ERROR_HANDLE;
+    primask = DMA_CriticalSectionEnter();
+
+    ret = DMA_GetHandleEventIndex(*handle, DMA, &event_index);
+    if (ret) {
+        DMA_CriticalSectionExit(primask);
+        return ret;
     }
 
-    __disable_irq();
+    state = &DMA->handle_state[event_index];
+    if (!state->active) {
+        DMA_CriticalSectionExit(primask);
+        return ARM_DRIVER_OK;
+    }
 
-    channel_num   = (uint8_t) *handle;
-    event_index   = dma_get_event_index(dma_cfg, channel_num);
+    channel_num = state->channel_num;
 
     thread_status = dma_get_channel_status(DMA->regs, channel_num);
     if (thread_status == DMA_THREAD_STATUS_STOPPED) {
-        __enable_irq();
+        desc_info = dma_get_desc_info(dma_cfg, channel_num);
+        transferred_count = DMA_GetTransferredCount(DMA, channel_num, desc_info);
+        dma_disable_interrupt(DMA->regs, event_index);
+        dma_clear_interrupt(DMA->regs, event_index);
+        NVIC_DisableIRQ((IRQn_Type) (DMA->irq_start + event_index));
+        DMA_RetireTransfer(DMA, event_index, transferred_count, ARM_DRIVER_OK);
+        DMA_CriticalSectionExit(primask);
         return ARM_DRIVER_OK;
     }
 
     if (dma_debug_is_busy(DMA->regs)) {
-        __enable_irq();
+        DMA_CriticalSectionExit(primask);
         return ARM_DRIVER_ERROR_BUSY;
     }
 
@@ -470,10 +794,52 @@ static int32_t DMA_Stop(DMA_Handle_Type *handle, DMA_RESOURCES *DMA)
     /* Invalidate the data from cache */
     desc_info = dma_get_desc_info(dma_cfg, channel_num);
     DMA_InvalidateDCache(desc_info);
+    transferred_count = DMA_GetTransferredCount(DMA, channel_num, desc_info);
 
-    __enable_irq();
+    DMA_RetireTransfer(DMA, event_index, transferred_count, ARM_DRIVER_OK);
+
+    DMA_CriticalSectionExit(primask);
 
     return ARM_DRIVER_OK;
+}
+
+/**
+ * \fn          int8_t DMA_AllocateStoppedChannel(DMA_RESOURCES *DMA)
+ * \brief       Allocate first channel whose thread state is STOPPED
+ * \param[in]   DMA  Pointer to DMA resources
+ * \return      int8_t selected channel number or -1 if unavailable
+ */
+static int8_t DMA_AllocateStoppedChannel(DMA_RESOURCES *DMA)
+{
+    dma_config_info_t *dma_cfg = &DMA->cfg;
+    uint8_t            skipped_channels[DMA_MAX_CHANNELS];
+    uint8_t            skipped_count = 0U;
+    uint8_t            alloc_count;
+    uint8_t            channel_num;
+    int8_t             ch_ret = -1;
+
+    for (alloc_count = 0U; alloc_count < DMA_MAX_CHANNELS; alloc_count++) {
+        ch_ret = dma_allocate_channel(dma_cfg);
+        if (ch_ret < 0) {
+            break;
+        }
+
+        channel_num = (uint8_t) ch_ret;
+        if (dma_get_channel_status(DMA->regs, channel_num) == DMA_THREAD_STATUS_STOPPED) {
+            break;
+        }
+
+        skipped_channels[skipped_count] = channel_num;
+        skipped_count++;
+        ch_ret = -1;
+    }
+
+    while (skipped_count > 0U) {
+        skipped_count--;
+        dma_release_channel(dma_cfg, skipped_channels[skipped_count]);
+    }
+
+    return ch_ret;
 }
 
 /**
@@ -481,7 +847,7 @@ static int32_t DMA_Stop(DMA_Handle_Type *handle, DMA_RESOURCES *DMA)
                                  ARM_DMA_PARAMS  *params,
                                  DMA_RESOURCES   *DMA)
   \brief       Start a DMA channel
-  \param[in]   handle  Pointer to DMA channel number
+  \param[in]   handle  Pointer to DMA handle
   \param[in]   params  Pointer to DMA desc parameters
   \param[in]   DMA  Pointer to DMA resources
   \return      \ref execution_status
@@ -489,15 +855,18 @@ static int32_t DMA_Stop(DMA_Handle_Type *handle, DMA_RESOURCES *DMA)
 static int32_t DMA_Start(DMA_Handle_Type *handle, ARM_DMA_PARAMS *params, DMA_RESOURCES *DMA)
 {
     dma_config_info_t *dma_cfg = &DMA->cfg;
+    DMA_HANDLE_STATE  *state;
     dma_dbginst0_t     dma_dbginst0;
     dma_dbginst1_t     dma_dbginst1;
     dma_desc_info_t    desc_info;
     dma_desc_info_t   *channel_desc_info;
     uint8_t            go_opcode_buf[DMA_OP_6BYTE_LEN] = {0};
     uint8_t           *opcode_buf;
-    uint8_t            channel_num;
+    uint32_t           primask;
     uint8_t            event_index;
+    uint8_t            channel_num;
     int32_t            ret       = 0;
+    int8_t             ch_ret;
     dma_opcode_buf     go_opcode = {.buf = go_opcode_buf, .buf_size = DMA_OP_6BYTE_LEN, .off = 0};
 
     if (!DMA->state.powered) {
@@ -508,77 +877,73 @@ static int32_t DMA_Start(DMA_Handle_Type *handle, ARM_DMA_PARAMS *params, DMA_RE
         return ARM_DRIVER_ERROR_PARAMETER;
     }
 
-    if ((*handle > DMA_MAX_CHANNELS) || (*handle < 0)) {
-        return ARM_DMA_ERROR_HANDLE;
+    primask = DMA_CriticalSectionEnter();
+
+    ret = DMA_GetHandleEventIndex(*handle, DMA, &event_index);
+    if (ret) {
+        DMA_CriticalSectionExit(primask);
+        return ret;
     }
 
-    __disable_irq();
-
-    channel_num = (uint8_t) *handle;
-    event_index = dma_get_event_index(dma_cfg, channel_num);
-
-    if (dma_debug_is_busy(DMA->regs)) {
-        __enable_irq();
+    state = &DMA->handle_state[event_index];
+    if (state->active) {
+        DMA_CriticalSectionExit(primask);
         return ARM_DRIVER_ERROR_BUSY;
     }
 
-    if (dma_get_channel_status(DMA->regs, channel_num) != DMA_THREAD_STATUS_STOPPED) {
-        __enable_irq();
-        return ARM_DMA_ERROR_BUSY;
+    if (dma_debug_is_busy(DMA->regs)) {
+        DMA_CriticalSectionExit(primask);
+        return ARM_DRIVER_ERROR_BUSY;
     }
 
-    memset((void *) &desc_info, 0, sizeof(desc_info));
+    ret = DMA_PrepareDesc(params, state->channel_flags, &desc_info);
+    if (ret) {
+        DMA_CriticalSectionExit(primask);
+        return ret;
+    }
+
+    ch_ret = DMA_AllocateStoppedChannel(DMA);
+    if (ch_ret < 0) {
+        DMA_CriticalSectionExit(primask);
+        return ARM_DRIVER_ERROR_BUSY;
+    }
+    channel_num = (uint8_t) ch_ret;
+
+    DMA_BindEventToChannel(dma_cfg, event_index, channel_num);
+    DMA_InitDescDefaults(channel_num, DMA);
+
+    if (state->channel_flags & DMA_CHANNEL_FLAG_USE_USER_MCODE) {
+        dma_assign_user_opcode(dma_cfg, channel_num, state->user_mcode);
+    }
+    if (state->channel_flags & DMA_CHANNEL_FLAG_I2S_MONO_MODE) {
+        dma_set_i2s_mono_mode(dma_cfg, channel_num);
+    }
+    if (state->channel_flags & DMA_CHANNEL_FLAG_CRC_MODE) {
+        dma_set_crc_mode(dma_cfg, channel_num);
+    }
+    if (state->swap_size_valid) {
+        dma_set_swap_size(dma_cfg, channel_num, state->swap_size);
+    }
+    state->active      = 1U;
+    state->channel_num = channel_num;
+
+    dma_copy_desc_info(dma_cfg, channel_num, &desc_info);
 
     /* Check for user provided microcode */
-    if (dma_get_channel_flags(dma_cfg, channel_num) & DMA_CHANNEL_FLAG_USE_USER_MCODE) {
-        opcode_buf = dma_get_opcode_buf(dma_cfg, channel_num);
-
-        if (params->dir == ARM_DMA_MEM_TO_MEM) {
-            desc_info.direction = DMA_TRANSFER_MEM_TO_MEM;
-        } else if (params->dir == ARM_DMA_MEM_TO_DEV) {
-            desc_info.direction = DMA_TRANSFER_MEM_TO_DEV;
-        } else if (params->dir == ARM_DMA_DEV_TO_MEM) {
-            desc_info.direction = DMA_TRANSFER_DEV_TO_MEM;
-        } else {
-            __enable_irq();
-            return ARM_DRIVER_ERROR_PARAMETER;
-        }
-
-        if ((desc_info.direction == DMA_TRANSFER_DEV_TO_MEM) ||
-            (desc_info.direction == DMA_TRANSFER_MEM_TO_DEV))
-        {
-            if (params->peri_reqno >= DMA_MAX_PERIPH_REQ) {
-                __enable_irq();
-                return ARM_DRIVER_ERROR_PARAMETER;
-            }
-        }
-
-        desc_info.src_addr   = LocalToGlobal(params->src_addr);
-        desc_info.dst_addr   = LocalToGlobal(params->dst_addr);
-        desc_info.total_len  = params->num_bytes;
-        desc_info.periph_num = (uint8_t) params->peri_reqno;
-
-        dma_copy_desc_info(dma_cfg, channel_num, &desc_info);
-    } else {
-        ret = DMA_CopyDesc(channel_num, params, DMA);
-        if (ret < 0) {
-            __enable_irq();
-            return ret;
-        }
-
-        ret = dma_generate_opcode(dma_cfg, channel_num);
-        if (!ret) {
-            __enable_irq();
-            return ARM_DMA_ERROR_BUFFER;
+    if (!(state->channel_flags & DMA_CHANNEL_FLAG_USE_USER_MCODE)) {
+        if (!dma_generate_opcode(dma_cfg, channel_num)) {
+            ret = ARM_DMA_ERROR_BUFFER;
+            goto release_channel;
         }
 
         /* Flush the Cache now */
-        opcode_buf = dma_get_opcode_buf(dma_cfg, channel_num);
-        RTSS_CleanDCache_by_Addr(opcode_buf, DMA_MICROCODE_SIZE);
+        RTSS_CleanDCache_by_Addr(dma_get_opcode_buf(dma_cfg, channel_num), DMA_MICROCODE_SIZE);
     }
+    opcode_buf = dma_get_opcode_buf(dma_cfg, channel_num);
 
     /* Assign the callback against the allocated event_index */
     DMA->cb_event[event_index] = params->cb_event;
+    state->snapshot_valid      = 0U;
 
     channel_desc_info          = dma_get_desc_info(dma_cfg, channel_num);
     /* Src: Clean the data from the cache */
@@ -592,6 +957,7 @@ static int32_t DMA_Start(DMA_Handle_Type *handle, ARM_DMA_PARAMS *params, DMA_RE
                      LocalToGlobal(opcode_buf),
                      &go_opcode);
 
+    dma_clear_interrupt(DMA->regs, event_index);
     dma_enable_interrupt(DMA->regs, event_index);
 
     /* Disable it first */
@@ -616,9 +982,15 @@ static int32_t DMA_Start(DMA_Handle_Type *handle, ARM_DMA_PARAMS *params, DMA_RE
 
     dma_execute(DMA->regs, dma_dbginst0.dbginst0, dma_dbginst1.dbginst1);
 
-    __enable_irq();
+    DMA_CriticalSectionExit(primask);
 
     return ARM_DRIVER_OK;
+
+release_channel:
+    DMA_ReleaseHandleChannel(DMA, event_index);
+    DMA_CriticalSectionExit(primask);
+
+    return ret;
 }
 
 /**
@@ -627,7 +999,7 @@ static int32_t DMA_Start(DMA_Handle_Type *handle, ARM_DMA_PARAMS *params, DMA_RE
                                    uint32_t         arg,
                                    DMA_RESOURCES   *DMA)
   \brief       Control DMA Interface.
-  \param[in]   handle  Pointer to DMA channel number
+  \param[in]   handle  Pointer to DMA handle
   \param[in]   control Operation
   \param[in]   arg     Argument (optional)
   \param[in]   DMA     Pointer to DMA resources
@@ -637,6 +1009,9 @@ static int32_t DMA_Control(DMA_Handle_Type *handle, uint32_t control, uint32_t a
                            DMA_RESOURCES *DMA)
 {
     dma_config_info_t *dma_cfg = &DMA->cfg;
+    DMA_HANDLE_STATE  *state;
+    uint32_t           primask;
+    uint8_t            event_index;
     uint8_t            channel_num;
     int32_t            ret = ARM_DRIVER_OK;
     uint8_t            ess = 0;
@@ -650,53 +1025,76 @@ static int32_t DMA_Control(DMA_Handle_Type *handle, uint32_t control, uint32_t a
         return ARM_DRIVER_ERROR_PARAMETER;
     }
 
-    if ((*handle > DMA_MAX_CHANNELS) || (*handle < 0)) {
-        return ARM_DMA_ERROR_HANDLE;
+    primask = DMA_CriticalSectionEnter();
+
+    ret = DMA_GetHandleEventIndex(*handle, DMA, &event_index);
+    if (ret) {
+        DMA_CriticalSectionExit(primask);
+        return ret;
     }
 
-    channel_num = (uint8_t) *handle;
+    state      = &DMA->handle_state[event_index];
+    channel_num = state->channel_num;
 
     /* Handle Control Codes */
     switch (control & ARM_DMA_CONTROL_Msk) {
     case ARM_DMA_USER_PROVIDED_MCODE:
         if (!arg) {
+            DMA_CriticalSectionExit(primask);
             return ARM_DRIVER_ERROR_PARAMETER;
         }
-        dma_assign_user_opcode(dma_cfg, channel_num, (void *) arg);
+        state->channel_flags = state->channel_flags | DMA_CHANNEL_FLAG_USE_USER_MCODE;
+        state->user_mcode    = (void *) arg;
+        if (state->active) {
+            dma_assign_user_opcode(dma_cfg, channel_num, (void *) arg);
+        }
         break;
     case ARM_DMA_I2S_MONO_MODE:
-        dma_set_i2s_mono_mode(dma_cfg, channel_num);
+        state->channel_flags = state->channel_flags | DMA_CHANNEL_FLAG_I2S_MONO_MODE;
+        if (state->active) {
+            dma_set_i2s_mono_mode(dma_cfg, channel_num);
+        }
         break;
     case ARM_DMA_CRC_MODE:
-        dma_set_crc_mode(dma_cfg, channel_num);
+        state->channel_flags = state->channel_flags | DMA_CHANNEL_FLAG_CRC_MODE;
+        if (state->active) {
+            dma_set_crc_mode(dma_cfg, channel_num);
+        }
         break;
     case ARM_DMA_ENDIAN_SWAP_SIZE:
         ret = DMA_GetEndianSwapSize(arg, &ess);
         if (ret) {
+            DMA_CriticalSectionExit(primask);
             return ret;
         }
 
-        dma_set_swap_size(dma_cfg, channel_num, ess);
+        state->swap_size_valid = 1U;
+        state->swap_size       = ess;
+        if (state->active) {
+            dma_set_swap_size(dma_cfg, channel_num, ess);
+        }
         break;
     default:
+        DMA_CriticalSectionExit(primask);
         return ARM_DRIVER_ERROR_UNSUPPORTED;
     }
 
+    DMA_CriticalSectionExit(primask);
     return ARM_DRIVER_OK;
 }
 
 /**
   \fn          int32_t DMA_Allocate(DMA_Handle_Type *handle, DMA_RESOURCES *DMA)
-  \brief       Allocate Channel for transfer operation
-  \param[in]   handle  Pointer to DMA channel number
+  \brief       Allocate DMA handle for transfer operation
+  \param[in]   handle  Pointer to DMA handle
   \param[in]   DMA  Pointer to DMA resources
   \return      \ref execution_status
 */
 static int32_t DMA_Allocate(DMA_Handle_Type *handle, DMA_RESOURCES *DMA)
 {
     dma_config_info_t *dma_cfg = &DMA->cfg;
-    int8_t             event   = 0;
-    uint8_t            channel_num;
+    uint32_t           primask;
+    int8_t             event;
 
     if (!DMA->state.powered) {
         return ARM_DRIVER_ERROR;
@@ -706,27 +1104,20 @@ static int32_t DMA_Allocate(DMA_Handle_Type *handle, DMA_RESOURCES *DMA)
         return ARM_DRIVER_ERROR_PARAMETER;
     }
 
-    __disable_irq();
+    primask = DMA_CriticalSectionEnter();
 
-    *handle = dma_allocate_channel(dma_cfg);
-    if (*handle < 0) {
-        __enable_irq();
-        return ARM_DMA_ERROR_HANDLE;
-    }
-
-    channel_num = (uint8_t) *handle;
-
-    event       = dma_allocate_event(dma_cfg, channel_num);
+    event = DMA_ReserveEventSlot(dma_cfg);
     if (event < 0) {
-        dma_release_channel(dma_cfg, channel_num);
-        __enable_irq();
+        DMA_CriticalSectionExit(primask);
         return ARM_DMA_ERROR_EVENT;
     }
 
-    /* Set the Channel Descriptor Defaults */
-    DMA_InitDescDefaults(channel_num, DMA);
+    DMA_HandleStateMarkAllocate(DMA, (uint8_t) event);
+    *handle = ((DMA_Handle_Type)DMA->handle_state[(uint8_t) event].handle_epoch
+               << DMA_EVENT_NUM_BITS) |
+              (DMA_Handle_Type) ((uint8_t) event);
 
-    __enable_irq();
+    DMA_CriticalSectionExit(primask);
 
     return ARM_DRIVER_OK;
 }
@@ -740,24 +1131,26 @@ static int32_t DMA_Allocate(DMA_Handle_Type *handle, DMA_RESOURCES *DMA)
 static int32_t DMA_Initialize(DMA_RESOURCES *DMA)
 {
     dma_config_info_t *dma_cfg = &DMA->cfg;
+    uint32_t           primask;
     uint8_t            count;
 
     if (DMA->state.initialized) {
         return ARM_DRIVER_OK;
     }
 
-    __disable_irq();
+    primask = DMA_CriticalSectionEnter();
 
     for (count = 0; count < DMA_MAX_EVENTS; count++) {
         DMA->cb_event[count] = (void *) 0;
     }
+    DMA_HandleStateInit(DMA);
 
     dma_reset_all_events(dma_cfg);
     dma_reset_all_channels(dma_cfg);
 
     DMA->state.initialized = 1;
 
-    __enable_irq();
+    DMA_CriticalSectionExit(primask);
 
     return ARM_DRIVER_OK;
 }
@@ -770,19 +1163,20 @@ static int32_t DMA_Initialize(DMA_RESOURCES *DMA)
 */
 static int32_t DMA_Uninitialize(DMA_RESOURCES *DMA)
 {
+    uint32_t primask;
     /*
      * Note: All the consumers who used DMA has to call Uninitialize
      * for the DMA to release all its resources.
      *
      */
 
-    __disable_irq();
+    primask = DMA_CriticalSectionEnter();
 
     if (!DMA->state.powered) {
         DMA->state.initialized = 0;
     }
 
-    __enable_irq();
+    DMA_CriticalSectionExit(primask);
 
     return ARM_DRIVER_OK;
 }
@@ -796,23 +1190,25 @@ static int32_t DMA_Uninitialize(DMA_RESOURCES *DMA)
 */
 static int32_t DMA_PowerControl(ARM_POWER_STATE state, DMA_RESOURCES *DMA)
 {
+    uint32_t primask;
+
     if (!DMA->state.initialized) {
         return ARM_DRIVER_ERROR;
     }
 
     switch (state) {
     case ARM_POWER_OFF:
-        __disable_irq();
+        primask = DMA_CriticalSectionEnter();
 
         if (!DMA->state.powered) {
-            __enable_irq();
+            DMA_CriticalSectionExit(primask);
             return ARM_DRIVER_OK;
         }
 
         /* Decrement the consumer count */
         DMA->consumer_cnt--;
         if (DMA->consumer_cnt) {
-            __enable_irq();
+            DMA_CriticalSectionExit(primask);
             return ARM_DRIVER_OK;
         }
 
@@ -841,17 +1237,17 @@ static int32_t DMA_PowerControl(ARM_POWER_STATE state, DMA_RESOURCES *DMA)
             break;
         }
 
-        __enable_irq();
+        DMA_CriticalSectionExit(primask);
 
         break;
     case ARM_POWER_FULL:
-        __disable_irq();
+        primask = DMA_CriticalSectionEnter();
 
         /* Increment the consumer count */
         DMA->consumer_cnt++;
 
         if (DMA->state.powered) {
-            __enable_irq();
+            DMA_CriticalSectionExit(primask);
             return ARM_DRIVER_OK;
         }
 
@@ -943,7 +1339,7 @@ static int32_t DMA_PowerControl(ARM_POWER_STATE state, DMA_RESOURCES *DMA)
         /* Enable the Abort IRQ */
         NVIC_EnableIRQ((IRQn_Type) (DMA->irq_start + DMA_IRQ_ABORT_OFFSET));
 
-        __enable_irq();
+        DMA_CriticalSectionExit(primask);
 
         break;
 
@@ -952,6 +1348,53 @@ static int32_t DMA_PowerControl(ARM_POWER_STATE state, DMA_RESOURCES *DMA)
         return ARM_DRIVER_ERROR_UNSUPPORTED;
     }
     return ARM_DRIVER_OK;
+}
+
+/**
+ * \fn          void DMA_KillChannelIfRunning(DMA_RESOURCES *DMA, uint8_t channel_num)
+ * \brief       Kill the channel thread when it is not already stopped
+ * \param[in]   DMA  Pointer to DMA resources
+ * \param[in]   channel_num  DMA channel index
+ * \return      None
+ */
+static void DMA_KillChannelIfRunning(DMA_RESOURCES *DMA, uint8_t channel_num)
+{
+    dma_dbginst0_t    dma_dbginst0;
+    uint8_t           kill_opcode_buf = {0};
+    DMA_THREAD_STATUS thread_status;
+    uint32_t          primask;
+    dma_opcode_buf kill_opcode = {.buf = &kill_opcode_buf, .buf_size = DMA_OP_1BYTE_LEN, .off = 0};
+
+    primask = DMA_CriticalSectionEnter();
+
+    thread_status = dma_get_channel_status(DMA->regs, channel_num);
+    if (thread_status == DMA_THREAD_STATUS_STOPPED) {
+        DMA_CriticalSectionExit(primask);
+        return;
+    }
+
+    if (dma_debug_is_busy(DMA->regs)) {
+        DMA_CriticalSectionExit(primask);
+        return;
+    }
+
+    dma_construct_kill(&kill_opcode);
+
+    dma_dbginst0.dbginst0             = 0;
+    dma_dbginst0.dbginst0_b.ins_byte0 = kill_opcode_buf;
+    dma_dbginst0.dbginst0_b.chn_num   = channel_num;
+    dma_dbginst0.dbginst0_b.dbg_thrd  = true;
+
+    dma_execute(DMA->regs, dma_dbginst0.dbginst0, 0);
+
+    while (1) {
+        thread_status = dma_get_channel_status(DMA->regs, channel_num);
+        if (thread_status == DMA_THREAD_STATUS_STOPPED) {
+            break;
+        }
+    }
+
+    DMA_CriticalSectionExit(primask);
 }
 
 /**
@@ -964,18 +1407,52 @@ static int32_t DMA_PowerControl(ARM_POWER_STATE state, DMA_RESOURCES *DMA)
 static void DMA_IRQHandler(uint8_t event_idx, DMA_RESOURCES *DMA)
 {
     dma_config_info_t *dma_cfg = &DMA->cfg;
+    DMA_HANDLE_STATE  *state;
     dma_desc_info_t   *desc_info;
-    uint8_t            channel_num = dma_cfg->event_map[event_idx];
+    ARM_DMA_SignalEvent_t cb_event = (void *) 0;
+    int8_t            peri_num;
+    uint32_t          primask;
+    uint8_t            channel_num;
+    uint8_t            do_callback = 0U;
+
+    if (event_idx >= DMA_MAX_EVENTS) {
+        return;
+    }
+
+    state = &DMA->handle_state[event_idx];
+    if ((!state->in_use) || (!state->active)) {
+        dma_clear_interrupt(DMA->regs, event_idx);
+        return;
+    }
+
+    channel_num = dma_cfg->event_map[event_idx];
+    if (channel_num >= DMA_MAX_CHANNELS) {
+        dma_clear_interrupt(DMA->regs, event_idx);
+        return;
+    }
 
     dma_clear_interrupt(DMA->regs, event_idx);
 
     desc_info = dma_get_desc_info(dma_cfg, channel_num);
-
     /* Invalidate the data from cache */
     DMA_InvalidateDCache(desc_info);
 
-    if (DMA->cb_event[event_idx]) {
-        DMA->cb_event[event_idx](ARM_DMA_EVENT_COMPLETE, (int8_t) desc_info->periph_num);
+    primask = DMA_CriticalSectionEnter();
+
+    state = &DMA->handle_state[event_idx];
+    if (state->active && (state->channel_num == channel_num)) {
+        dma_disable_interrupt(DMA->regs, event_idx);
+        NVIC_DisableIRQ((IRQn_Type) (DMA->irq_start + event_idx));
+        DMA_RetireTransfer(DMA, event_idx, desc_info->total_len, ARM_DRIVER_OK);
+        cb_event               = DMA->cb_event[event_idx];
+        peri_num               = (int8_t) desc_info->periph_num;
+        do_callback            = 1U;
+    }
+
+    DMA_CriticalSectionExit(primask);
+
+    if (do_callback && cb_event) {
+        cb_event(ARM_DMA_EVENT_COMPLETE, peri_num);
     }
 }
 
@@ -988,10 +1465,15 @@ static void DMA_IRQHandler(uint8_t event_idx, DMA_RESOURCES *DMA)
 static void DMA_AbortIRQHandler(DMA_RESOURCES *DMA)
 {
     dma_config_info_t *dma_cfg = &DMA->cfg;
+    DMA_HANDLE_STATE  *state;
     dma_desc_info_t   *desc_info;
-    DMA_Handle_Type    handle = 0;
+    ARM_DMA_SignalEvent_t cb_event;
+    uint32_t           transferred_count;
+    uint32_t           primask;
+    int8_t             peri_num;
     uint8_t            channel_num;
     uint8_t            event_idx;
+    uint8_t            do_callback;
 
     /* Get Manager Fault Status */
     if (dma_manager_is_faulting(DMA->regs)) {
@@ -1003,29 +1485,71 @@ static void DMA_AbortIRQHandler(DMA_RESOURCES *DMA)
         for (channel_num = 0; channel_num < DMA_MAX_CHANNELS; channel_num++) {
             desc_info = dma_get_desc_info(dma_cfg, channel_num);
             event_idx = dma_get_event_index(dma_cfg, channel_num);
+            if (event_idx >= DMA_MAX_EVENTS) {
+                continue;
+            }
 
             /* Invalidate the data from cache */
             DMA_InvalidateDCache(desc_info);
+            transferred_count = DMA_GetTransferredCount(DMA, channel_num, desc_info);
+            DMA_KillChannelIfRunning(DMA, channel_num);
+            cb_event = (void *) 0;
+            peri_num = 0;
+            do_callback = 0U;
 
-            if (DMA->cb_event[event_idx]) {
-                DMA->cb_event[event_idx](ARM_DMA_EVENT_ABORT, (int8_t) desc_info->periph_num);
+            primask = DMA_CriticalSectionEnter();
+
+            state = &DMA->handle_state[event_idx];
+            if (state->active && (state->channel_num == channel_num)) {
+                dma_disable_interrupt(DMA->regs, event_idx);
+                NVIC_DisableIRQ((IRQn_Type) (DMA->irq_start + event_idx));
+                DMA_RetireTransfer(DMA, event_idx, transferred_count, ARM_DMA_ERROR_FAULT);
+                cb_event               = DMA->cb_event[event_idx];
+                peri_num               = (int8_t) desc_info->periph_num;
+                do_callback            = 1U;
+            }
+
+            DMA_CriticalSectionExit(primask);
+
+            if (do_callback && cb_event) {
+                cb_event(ARM_DMA_EVENT_ABORT, peri_num);
             }
         }
     }
 
     for (channel_num = 0; channel_num < DMA_MAX_CHANNELS; channel_num++) {
         if (dma_get_channel_fault_status(DMA->regs, channel_num)) {
-            handle = channel_num;
-            DMA_Stop(&handle, DMA);
-
             desc_info = dma_get_desc_info(dma_cfg, channel_num);
             event_idx = dma_get_event_index(dma_cfg, channel_num);
+            if (event_idx >= DMA_MAX_EVENTS) {
+                continue;
+            }
 
             /* Invalidate the data from cache */
             DMA_InvalidateDCache(desc_info);
+            transferred_count = DMA_GetTransferredCount(DMA, channel_num, desc_info);
+            DMA_KillChannelIfRunning(DMA, channel_num);
+            cb_event = (void *) 0;
+            peri_num = 0;
+            do_callback = 0U;
 
-            if (DMA->cb_event[event_idx]) {
-                DMA->cb_event[event_idx](ARM_DMA_EVENT_ABORT, (int8_t) desc_info->periph_num);
+            primask = DMA_CriticalSectionEnter();
+
+            state = &DMA->handle_state[event_idx];
+            if (state->active && (state->channel_num == channel_num)) {
+                dma_disable_interrupt(DMA->regs, event_idx);
+                dma_clear_interrupt(DMA->regs, event_idx);
+                NVIC_DisableIRQ((IRQn_Type) (DMA->irq_start + event_idx));
+                DMA_RetireTransfer(DMA, event_idx, transferred_count, ARM_DMA_ERROR_FAULT);
+                cb_event               = DMA->cb_event[event_idx];
+                peri_num               = (int8_t) desc_info->periph_num;
+                do_callback            = 1U;
+            }
+
+            DMA_CriticalSectionExit(primask);
+
+            if (do_callback && cb_event) {
+                cb_event(ARM_DMA_EVENT_ABORT, peri_num);
             }
         }
     }
@@ -1076,7 +1600,7 @@ static int32_t DMA0_PowerControl(ARM_POWER_STATE state)
 
 /**
   \fn          int32_t DMA0_Allocate(DMA_Handle_Type *handle)
-  \brief       Allocate Channel for transfer operation
+  \brief       Allocate DMA handle for transfer operation
   \param[in]   handle  Pointer to DMA handle
   \return      \ref execution_status
 */
@@ -1506,7 +2030,7 @@ static int32_t DMALOCAL_PowerControl(ARM_POWER_STATE state)
 
 /**
   \fn          int32_t DMALOCAL_Allocate(DMA_Handle_Type *handle)
-  \brief       Allocate Channel for transfer operation
+  \brief       Allocate DMA handle for transfer operation
   \param[in]   handle  Pointer to DMA Handle
   \return      \ref execution_status
 */
@@ -1555,7 +2079,7 @@ static int32_t DMALOCAL_Stop(DMA_Handle_Type *handle)
 
 /**
   \fn          DMALOCAL_GetStatus(int32_t *handle, uint32_t *count)
-  \brief       Status of a DMA channel
+  \brief       Status of a DMA handle
   \param[in]   handle  Pointer to DMA Handle
   \param[in]   count  Pointer to pass transferred count
   \return      \ref execution_status

@@ -114,7 +114,7 @@ static inline int32_t SPI_DMA_PowerControl(DMA_PERIPHERAL_CONFIG *dma_periph, AR
 
 /**
   \fn          int32_t SPI_DMA_Allocate(DMA_PERIPHERAL_CONFIG *dma_periph)
-  \brief       Allocate a channel for SPI
+  \brief       Allocate a DMA handle for SPI
   \param[in]   dma_periph  Pointer to DMA resources
   \return      \ref        execution_status
 */
@@ -129,17 +129,16 @@ static inline int32_t SPI_DMA_Allocate(DMA_PERIPHERAL_CONFIG *dma_periph)
         return ARM_DRIVER_ERROR;
     }
 
-    /* Enable the channel in the Event Router */
-    evtrtr_enable_dma_channel(dma_periph->evtrtr_cfg.instance,
-                              dma_periph->evtrtr_cfg.channel,
-                              dma_periph->evtrtr_cfg.group,
-                              DMA_ACK_COMPLETION_PERIPHERAL);
-
-    evtrtr_enable_dma_handshake(dma_periph->evtrtr_cfg.instance,
-                                dma_periph->evtrtr_cfg.channel,
-                                dma_periph->evtrtr_cfg.group);
-
     return ARM_DRIVER_OK;
+}
+
+static inline void SPI_DMA_DisableEventRouter(DMA_PERIPHERAL_CONFIG *dma_periph)
+{
+    evtrtr_disable_dma_channel(dma_periph->evtrtr_cfg.instance,
+                               dma_periph->evtrtr_cfg.channel);
+    evtrtr_disable_dma_handshake(dma_periph->evtrtr_cfg.instance,
+                                 dma_periph->evtrtr_cfg.channel,
+                                 dma_periph->evtrtr_cfg.group);
 }
 
 /**
@@ -159,12 +158,7 @@ static inline int32_t SPI_DMA_DeAllocate(DMA_PERIPHERAL_CONFIG *dma_periph)
         return ARM_DRIVER_ERROR;
     }
 
-    /* Disable the channel in the Event Router */
-    evtrtr_disable_dma_channel(dma_periph->evtrtr_cfg.instance, dma_periph->evtrtr_cfg.channel);
-
-    evtrtr_disable_dma_handshake(dma_periph->evtrtr_cfg.instance,
-                                 dma_periph->evtrtr_cfg.channel,
-                                 dma_periph->evtrtr_cfg.group);
+    SPI_DMA_DisableEventRouter(dma_periph);
 
     return ARM_DRIVER_OK;
 }
@@ -181,13 +175,36 @@ static inline int32_t SPI_DMA_Start(DMA_PERIPHERAL_CONFIG *dma_periph, ARM_DMA_P
 {
     int32_t         status;
     ARM_DRIVER_DMA *dma_drv = dma_periph->dma_drv;
+    uint32_t        primask;
+
+    primask = __get_PRIMASK();
+    __disable_irq();
+
+    evtrtr_enable_dma_channel(dma_periph->evtrtr_cfg.instance,
+                              dma_periph->evtrtr_cfg.channel,
+                              dma_periph->evtrtr_cfg.group,
+                              DMA_ACK_COMPLETION_PERIPHERAL);
+
+    evtrtr_enable_dma_handshake(dma_periph->evtrtr_cfg.instance,
+                                dma_periph->evtrtr_cfg.channel,
+                                dma_periph->evtrtr_cfg.group);
 
     /* Start transfer */
     status                  = dma_drv->Start(&dma_periph->dma_handle, dma_params);
     if (status) {
+        evtrtr_disable_dma_channel(dma_periph->evtrtr_cfg.instance,
+                                   dma_periph->evtrtr_cfg.channel);
+        evtrtr_disable_dma_handshake(dma_periph->evtrtr_cfg.instance,
+                                     dma_periph->evtrtr_cfg.channel,
+                                     dma_periph->evtrtr_cfg.group);
+        __set_PRIMASK(primask);
+        if (status == ARM_DRIVER_ERROR_BUSY) {
+            return ARM_DRIVER_ERROR_BUSY;
+        }
         return ARM_DRIVER_ERROR;
     }
 
+    __set_PRIMASK(primask);
     return ARM_DRIVER_OK;
 }
 
@@ -207,6 +224,8 @@ static inline int32_t SPI_DMA_Stop(DMA_PERIPHERAL_CONFIG *dma_periph)
     if (status) {
         return ARM_DRIVER_ERROR;
     }
+
+    SPI_DMA_DisableEventRouter(dma_periph);
 
     return ARM_DRIVER_OK;
 }
@@ -530,7 +549,7 @@ static int32_t ARM_SPI_PowerControl(SPI_RESOURCES *SPI, ARM_POWER_STATE state)
                 spi_set_dma_tx_level(SPI->regs, SPI->tx_fifo_threshold);
                 spi_set_dma_rx_level(SPI->regs, SPI->rx_fifo_threshold);
 
-                /* Try to allocate a DMA channel */
+                /* Try to allocate a DMA handle */
                 if (SPI_DMA_Allocate(&SPI->dma_cfg->dma_rx)) {
                     return ARM_DRIVER_ERROR;
                 }
@@ -624,6 +643,7 @@ static int32_t ARM_SPI_Send(SPI_RESOURCES *SPI, const void *data, uint32_t num)
 #if SPI_DMA_ENABLE
     /* Check if DMA is enabled */
     if (SPI->dma_enable) {
+        int32_t        status;
         ARM_DMA_PARAMS dma_params;
 
         if (SPI->drv_instance == LPSPI_INSTANCE) {
@@ -652,8 +672,10 @@ static int32_t ARM_SPI_Send(SPI_RESOURCES *SPI, const void *data, uint32_t num)
             dma_params.burst_size = BS_BYTE_1;
         }
 
-        if (SPI_DMA_Start(&SPI->dma_cfg->dma_tx, &dma_params) != ARM_DRIVER_OK) {
-            return ARM_DRIVER_ERROR;
+        status = SPI_DMA_Start(&SPI->dma_cfg->dma_tx, &dma_params);
+        if (status != ARM_DRIVER_OK) {
+            SPI->status.busy = 0U;
+            return status;
         }
     } else
 #endif
@@ -758,6 +780,7 @@ static int32_t ARM_SPI_Receive(SPI_RESOURCES *SPI, void *data, uint32_t num)
     }
 
 #if SPI_DMA_ENABLE
+    int32_t        status;
     ARM_DMA_PARAMS rx_dma_params;
 
     /* Check if DMA is enabled for this */
@@ -794,8 +817,10 @@ static int32_t ARM_SPI_Receive(SPI_RESOURCES *SPI, void *data, uint32_t num)
             rx_dma_params.burst_size = BS_BYTE_1;
         }
 
-        if (SPI_DMA_Start(&SPI->dma_cfg->dma_rx, &rx_dma_params) != ARM_DRIVER_OK) {
-            return ARM_DRIVER_ERROR;
+        status = SPI_DMA_Start(&SPI->dma_cfg->dma_rx, &rx_dma_params);
+        if (status != ARM_DRIVER_OK) {
+            SPI->status.busy = 0U;
+            return status;
         }
     } else
 #endif
@@ -911,6 +936,7 @@ static int32_t ARM_SPI_Transfer(SPI_RESOURCES *SPI, const void *data_out, void *
     }
 
 #if SPI_DMA_ENABLE
+    int32_t        status;
     ARM_DMA_PARAMS tx_dma_params, rx_dma_params;
 
     /* Check if DMA is enabled for this */
@@ -963,11 +989,16 @@ static int32_t ARM_SPI_Transfer(SPI_RESOURCES *SPI, const void *data_out, void *
             rx_dma_params.burst_size = BS_BYTE_1;
         }
 
-        if (SPI_DMA_Start(&SPI->dma_cfg->dma_rx, &rx_dma_params) != ARM_DRIVER_OK) {
-            return ARM_DRIVER_ERROR;
+        status = SPI_DMA_Start(&SPI->dma_cfg->dma_rx, &rx_dma_params);
+        if (status != ARM_DRIVER_OK) {
+            SPI->status.busy = 0U;
+            return status;
         }
-        if (SPI_DMA_Start(&SPI->dma_cfg->dma_tx, &tx_dma_params) != ARM_DRIVER_OK) {
-            return ARM_DRIVER_ERROR;
+        status = SPI_DMA_Start(&SPI->dma_cfg->dma_tx, &tx_dma_params);
+        if (status != ARM_DRIVER_OK) {
+            (void) SPI_DMA_Stop(&SPI->dma_cfg->dma_rx);
+            SPI->status.busy = 0U;
+            return status;
         }
     } else
 #endif
@@ -1517,6 +1548,7 @@ static void SPI_DMACallback(SPI_RESOURCES *SPI, uint32_t event, int8_t peri_num)
 #endif
             if (SPI->transfer.mode == SPI_TMOD_TX) {
                 SPI->status.busy = 0;
+                SPI_DMA_DisableEventRouter(&SPI->dma_cfg->dma_tx);
                 SPI->cb_event(ARM_SPI_EVENT_TRANSFER_COMPLETE);
             }
             break;
@@ -1536,6 +1568,10 @@ static void SPI_DMACallback(SPI_RESOURCES *SPI, uint32_t event, int8_t peri_num)
         case LPSPI_DMA_RX_PERIPH_REQ:
 #endif
             SPI->status.busy = 0;
+            if (SPI->transfer.mode == SPI_TMOD_TX_AND_RX) {
+                SPI_DMA_DisableEventRouter(&SPI->dma_cfg->dma_tx);
+            }
+            SPI_DMA_DisableEventRouter(&SPI->dma_cfg->dma_rx);
             SPI->cb_event(ARM_SPI_EVENT_TRANSFER_COMPLETE);
             break;
         default:
@@ -1545,6 +1581,11 @@ static void SPI_DMACallback(SPI_RESOURCES *SPI, uint32_t event, int8_t peri_num)
 
     /* Abort Occurred */
     if (event & ARM_DMA_EVENT_ABORT) {
+        if (peri_num == SPI->dma_cfg->dma_tx.dma_periph_req) {
+            SPI_DMA_DisableEventRouter(&SPI->dma_cfg->dma_tx);
+        } else if (peri_num == SPI->dma_cfg->dma_rx.dma_periph_req) {
+            SPI_DMA_DisableEventRouter(&SPI->dma_cfg->dma_rx);
+        }
         SPI->status.busy = 0;
         SPI->cb_event(ARM_SPI_EVENT_DATA_LOST);
     }

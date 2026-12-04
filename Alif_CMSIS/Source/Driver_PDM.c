@@ -105,7 +105,7 @@ static inline int32_t PDM_DMA_PowerControl(ARM_POWER_STATE state, DMA_PERIPHERAL
 
 /**
   \fn          int32_t PDM_DMA_Allocate(DMA_PERIPHERAL_CONFIG *dma_periph)
-  \brief       Allocate a channel for PDM
+  \brief       Allocate a DMA handle for PDM
   \param[in]   dma_periph  Pointer to DMA resources
   \return      \ref        execution_status
 */
@@ -120,17 +120,16 @@ static inline int32_t PDM_DMA_Allocate(DMA_PERIPHERAL_CONFIG *dma_periph)
         return ARM_DRIVER_ERROR;
     }
 
-    /* Enable the channel in the Event Router */
-    evtrtr_enable_dma_channel(dma_periph->evtrtr_cfg.instance,
-                              dma_periph->evtrtr_cfg.channel,
-                              dma_periph->evtrtr_cfg.group,
-                              DMA_ACK_COMPLETION_PERIPHERAL);
-
-    evtrtr_enable_dma_handshake(dma_periph->evtrtr_cfg.instance,
-                                dma_periph->evtrtr_cfg.channel,
-                                dma_periph->evtrtr_cfg.group);
-
     return ARM_DRIVER_OK;
+}
+
+static inline void PDM_DMA_DisableEventRouter(DMA_PERIPHERAL_CONFIG *dma_periph)
+{
+    evtrtr_disable_dma_channel(dma_periph->evtrtr_cfg.instance,
+                               dma_periph->evtrtr_cfg.channel);
+    evtrtr_disable_dma_handshake(dma_periph->evtrtr_cfg.instance,
+                                 dma_periph->evtrtr_cfg.channel,
+                                 dma_periph->evtrtr_cfg.group);
 }
 
 /**
@@ -150,12 +149,7 @@ static inline int32_t PDM_DMA_DeAllocate(DMA_PERIPHERAL_CONFIG *dma_periph)
         return ARM_DRIVER_ERROR;
     }
 
-    /* Disable the channel in the Event Router */
-    evtrtr_disable_dma_channel(dma_periph->evtrtr_cfg.instance, dma_periph->evtrtr_cfg.channel);
-
-    evtrtr_disable_dma_handshake(dma_periph->evtrtr_cfg.instance,
-                                 dma_periph->evtrtr_cfg.channel,
-                                 dma_periph->evtrtr_cfg.group);
+    PDM_DMA_DisableEventRouter(dma_periph);
 
     return ARM_DRIVER_OK;
 }
@@ -172,13 +166,36 @@ static inline int32_t PDM_DMA_Start(DMA_PERIPHERAL_CONFIG *dma_periph, ARM_DMA_P
 {
     int32_t         status;
     ARM_DRIVER_DMA *dma_drv = dma_periph->dma_drv;
+    uint32_t        primask;
+
+    primask = __get_PRIMASK();
+    __disable_irq();
+
+    evtrtr_enable_dma_channel(dma_periph->evtrtr_cfg.instance,
+                              dma_periph->evtrtr_cfg.channel,
+                              dma_periph->evtrtr_cfg.group,
+                              DMA_ACK_COMPLETION_PERIPHERAL);
+
+    evtrtr_enable_dma_handshake(dma_periph->evtrtr_cfg.instance,
+                                dma_periph->evtrtr_cfg.channel,
+                                dma_periph->evtrtr_cfg.group);
 
     /* Start transfer */
     status                  = dma_drv->Start(&dma_periph->dma_handle, dma_params);
     if (status) {
+        evtrtr_disable_dma_channel(dma_periph->evtrtr_cfg.instance,
+                                   dma_periph->evtrtr_cfg.channel);
+        evtrtr_disable_dma_handshake(dma_periph->evtrtr_cfg.instance,
+                                     dma_periph->evtrtr_cfg.channel,
+                                     dma_periph->evtrtr_cfg.group);
+        __set_PRIMASK(primask);
+        if (status == ARM_DRIVER_ERROR_BUSY) {
+            return ARM_DRIVER_ERROR_BUSY;
+        }
         return ARM_DRIVER_ERROR;
     }
 
+    __set_PRIMASK(primask);
     return ARM_DRIVER_OK;
 }
 
@@ -198,6 +215,8 @@ static inline int32_t PDM_DMA_Stop(DMA_PERIPHERAL_CONFIG *dma_periph)
     if (status) {
         return ARM_DRIVER_ERROR;
     }
+
+    PDM_DMA_DisableEventRouter(dma_periph);
 
     return ARM_DRIVER_OK;
 }
@@ -566,12 +585,14 @@ static void PDMx_DMACallback(uint32_t event, int8_t peri_num, PDM_RESOURCES *PDM
     if (event & ARM_DMA_EVENT_COMPLETE) {
         /* Disable the PDM error irq */
         pdm_disable_error_irq(PDM_RES->regs);
+        PDM_DMA_DisableEventRouter(&PDM_RES->dma_cfg->dma_rx);
 
         PDM_RES->cb_event(ARM_PDM_EVENT_CAPTURE_COMPLETE);
     }
 
     /* Abort Occurred */
     if (event & ARM_DMA_EVENT_ABORT) {
+        PDM_DMA_DisableEventRouter(&PDM_RES->dma_cfg->dma_rx);
         /*
          * There is no event for indicating error in PDM driver.
          * Let the application get timeout and restart the PDM.
@@ -1009,6 +1030,7 @@ static int32_t PDMx_Receive(void *data, uint32_t num, PDM_RESOURCES *PDM_RES)
 
 #if PDM_DMA_ENABLE
     if (PDM_RES->dma_enable) {
+        int32_t        status;
         ARM_DMA_PARAMS dma_params;
 
         if (!PDM_DMA_GenerateOpcode(&PDM_RES->dma_cfg->dma_rx, PDM_RES)) {
@@ -1033,8 +1055,10 @@ static int32_t PDMx_Receive(void *data, uint32_t num, PDM_RESOURCES *PDM_RES)
         dma_params.burst_size   = BS_BYTE_4;
 
         /* Start DMA transfer */
-        if (PDM_DMA_Start(&PDM_RES->dma_cfg->dma_rx, &dma_params) != ARM_DRIVER_OK) {
-            return ARM_DRIVER_ERROR;
+        status = PDM_DMA_Start(&PDM_RES->dma_cfg->dma_rx, &dma_params);
+        if (status != ARM_DRIVER_OK) {
+            PDM_RES->status.rx_busy = 0U;
+            return status;
         }
     } else
 #endif

@@ -135,10 +135,17 @@ static inline dma_desc_info_t *dma_get_desc_info(dma_config_info_t *dma_cfg, uin
 */
 static inline void dma_reset_all_channels(dma_config_info_t *dma_cfg)
 {
+    dma_thread_info_t  *thread_info;
+    dma_channel_info_t *channel_info;
     uint8_t channel_num = 0;
 
     for (channel_num = 0; channel_num < DMA_MAX_CHANNELS; channel_num++) {
-        dma_cfg->channel_thread[channel_num].in_use = false;
+        thread_info                    = &dma_cfg->channel_thread[channel_num];
+        channel_info                   = &thread_info->channel_info;
+        thread_info->in_use            = false;
+        thread_info->user_mcode        = (void *) 0;
+        channel_info->flags            = 0;
+        channel_info->event_index      = 0xFF;
     }
 }
 
@@ -167,6 +174,7 @@ static inline void dma_release_channel(dma_config_info_t *dma_cfg, uint8_t chann
     thread_info->user_mcode          = (void *) 0;
 
     channel_info->flags              = 0;
+    channel_info->event_index        = 0xFF;
 }
 
 /**

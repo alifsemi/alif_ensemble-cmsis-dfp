@@ -116,20 +116,24 @@ static inline void evtrtr0_enable_dma_handshake(uint8_t channel, uint8_t group)
 {
     volatile uint32_t *dma_ack_type_addr =
         &EVTRTR0->EVTRTR_DMA_ACK_TYPE0 + (DMA_CTRL_SEL_Msk & group);
+    uint32_t           primask;
 
+    primask = __get_PRIMASK();
     __disable_irq();
     *dma_ack_type_addr |= (1 << (channel & EVTRTR_DMA_CHANNEL_MAX_Msk));
-    __enable_irq();
+    __set_PRIMASK(primask);
 }
 
 static inline void evtrtr0_disable_dma_handshake(uint8_t channel, uint8_t group)
 {
     volatile uint32_t *dma_ack_type_addr =
         &EVTRTR0->EVTRTR_DMA_ACK_TYPE0 + (DMA_CTRL_SEL_Msk & group);
+    uint32_t           primask;
 
+    primask = __get_PRIMASK();
     __disable_irq();
     *dma_ack_type_addr &= ~(1 << (channel & EVTRTR_DMA_CHANNEL_MAX_Msk));
-    __enable_irq();
+    __set_PRIMASK(primask);
 }
 #endif /* RTE_EVTRTR0 */
 
@@ -165,20 +169,24 @@ static inline void evtrtrlocal_enable_dma_handshake(uint8_t channel, uint8_t gro
 {
     volatile uint32_t *dma_ack_type_addr =
         &EVTRTRLOCAL->EVTRTR_DMA_ACK_TYPE0 + (DMA_CTRL_SEL_Msk & group);
+    uint32_t           primask;
 
+    primask = __get_PRIMASK();
     __disable_irq();
     *dma_ack_type_addr |= (1 << (channel & EVTRTR_DMA_CHANNEL_MAX_Msk));
-    __enable_irq();
+    __set_PRIMASK(primask);
 }
 
 static inline void evtrtrlocal_disable_dma_handshake(uint8_t channel, uint8_t group)
 {
     volatile uint32_t *dma_ack_type_addr =
         &EVTRTRLOCAL->EVTRTR_DMA_ACK_TYPE0 + (DMA_CTRL_SEL_Msk & group);
+    uint32_t           primask;
 
+    primask = __get_PRIMASK();
     __disable_irq();
     *dma_ack_type_addr &= ~(1 << (channel & EVTRTR_DMA_CHANNEL_MAX_Msk));
-    __enable_irq();
+    __set_PRIMASK(primask);
 }
 #endif /* (RTE_EVTRTR1 || RTE_EVTRTR2) */
 
