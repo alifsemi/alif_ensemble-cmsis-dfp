@@ -760,6 +760,7 @@ static int32_t ARM_OSPI_Transfer(OSPI_RESOURCES *OSPI, const void *data_out, voi
         status = OSPI_DMA_Start(&OSPI->dma_config->dma_tx, &tx_dma_params);
 
         if (status) {
+            (void) OSPI_DMA_Stop(&OSPI->dma_config->dma_rx);
             OSPI->status.busy = 0;
             return status;
         }

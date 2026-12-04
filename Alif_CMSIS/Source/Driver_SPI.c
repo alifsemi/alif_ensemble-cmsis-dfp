@@ -996,6 +996,7 @@ static int32_t ARM_SPI_Transfer(SPI_RESOURCES *SPI, const void *data_out, void *
         }
         status = SPI_DMA_Start(&SPI->dma_cfg->dma_tx, &tx_dma_params);
         if (status != ARM_DRIVER_OK) {
+            (void) SPI_DMA_Stop(&SPI->dma_cfg->dma_rx);
             SPI->status.busy = 0U;
             return status;
         }
