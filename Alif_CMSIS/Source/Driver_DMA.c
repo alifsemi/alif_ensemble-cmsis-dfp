@@ -313,6 +313,48 @@ static void DMA_UnbindEventFromChannel(dma_config_info_t *dma_cfg,
 }
 
 /**
+ * \fn          void DMA_ReleaseHandleChannel(DMA_RESOURCES *DMA,
+ *                                            uint8_t        event_index)
+ * \brief       Unbind and release the channel owned by a handle
+ * \param[in]   DMA          Pointer to DMA resources
+ * \param[in]   event_index  DMA event index
+ * \return      None
+ */
+static void DMA_ReleaseHandleChannel(DMA_RESOURCES *DMA, uint8_t event_index)
+{
+    dma_config_info_t *dma_cfg = &DMA->cfg;
+    DMA_HANDLE_STATE  *state   = &DMA->handle_state[event_index];
+
+    DMA_UnbindEventFromChannel(dma_cfg, event_index, state->channel_num);
+    dma_release_channel(dma_cfg, state->channel_num);
+    state->active      = 0U;
+    state->channel_num = DMA_INVALID_CHANNEL_NUM;
+}
+
+/**
+ * \fn          void DMA_RetireTransfer(DMA_RESOURCES *DMA,
+ *                                      uint8_t        event_index,
+ *                                      uint32_t       count,
+ *                                      int32_t        status)
+ * \brief       Release the handle's channel and snapshot the transfer result
+ * \param[in]   DMA          Pointer to DMA resources
+ * \param[in]   event_index  DMA event index
+ * \param[in]   count        Number of bytes transferred
+ * \param[in]   status       Transfer status reported by GetStatus
+ * \return      None
+ */
+static void DMA_RetireTransfer(DMA_RESOURCES *DMA, uint8_t event_index,
+                               uint32_t count, int32_t status)
+{
+    DMA_HANDLE_STATE *state = &DMA->handle_state[event_index];
+
+    DMA_ReleaseHandleChannel(DMA, event_index);
+    state->snapshot_valid  = 1U;
+    state->snapshot_count  = count;
+    state->snapshot_status = status;
+}
+
+/**
   \fn          ARM_DRIVER_VERSION DMA_GetVersion(void)
   \brief       Get DMA driver version.
   \return      \ref ARM_DRIVER_VERSION
@@ -440,69 +482,74 @@ static int32_t DMA_GetEndianSwapSize(ARM_DMA_ESS_Type swap_size, uint8_t *ess)
 }
 
 /**
-  \fn          int32_t DMA_CopyDesc(uint8_t         channel_num,
-                                    ARM_DMA_PARAMS *params,
-                                    DMA_RESOURCES  *DMA)
-  \brief       Copy the descriptor information
-  \param[in]   channel_num  DMA channel
-  \param[in]   params  Descriptor information
-  \param[in]   DMA  Pointer to DMA resources
+  \fn          int32_t DMA_PrepareDesc(ARM_DMA_PARAMS  *params,
+                                       uint32_t         channel_flags,
+                                       dma_desc_info_t *dma_desc)
+  \brief       Validate the transfer parameters and build the descriptor
+  \param[in]   params         Descriptor information
+  \param[in]   channel_flags  Handle channel flags
+  \param[out]  dma_desc       Descriptor to be filled
   \return      \ref execution_status
 */
-static int32_t DMA_CopyDesc(uint8_t channel_num, ARM_DMA_PARAMS *params, DMA_RESOURCES *DMA)
+static int32_t DMA_PrepareDesc(ARM_DMA_PARAMS *params, uint32_t channel_flags,
+                               dma_desc_info_t *dma_desc)
 {
-    dma_config_info_t *dma_cfg = &DMA->cfg;
-    dma_desc_info_t    dma_desc;
+    bool user_mcode = (channel_flags & DMA_CHANNEL_FLAG_USE_USER_MCODE) != 0U;
 
-    if (((1 << params->burst_size) > DMA_MAX_BURST_SIZE) ||
-        (params->burst_len > DMA_MAX_BURST_LEN) || (!params->burst_len) || (!params->cb_event) ||
-        (!params->num_bytes)) {
+    memset((void *) dma_desc, 0, sizeof(*dma_desc));
+
+    if ((!user_mcode) &&
+        (((1 << params->burst_size) > DMA_MAX_BURST_SIZE) ||
+         (params->burst_len > DMA_MAX_BURST_LEN) || (!params->burst_len) ||
+         (!params->cb_event) || (!params->num_bytes))) {
         return ARM_DRIVER_ERROR_PARAMETER;
     }
 
     if (params->dir == ARM_DMA_MEM_TO_MEM) {
-        dma_desc.direction = DMA_TRANSFER_MEM_TO_MEM;
+        dma_desc->direction = DMA_TRANSFER_MEM_TO_MEM;
     } else if (params->dir == ARM_DMA_MEM_TO_DEV) {
-        dma_desc.direction = DMA_TRANSFER_MEM_TO_DEV;
+        dma_desc->direction = DMA_TRANSFER_MEM_TO_DEV;
     } else if (params->dir == ARM_DMA_DEV_TO_MEM) {
-        dma_desc.direction = DMA_TRANSFER_DEV_TO_MEM;
+        dma_desc->direction = DMA_TRANSFER_DEV_TO_MEM;
     } else {
         return ARM_DRIVER_ERROR_PARAMETER;
     }
 
-    if ((dma_desc.direction == DMA_TRANSFER_DEV_TO_MEM) ||
-        (dma_desc.direction == DMA_TRANSFER_MEM_TO_DEV)) {
+    if ((dma_desc->direction == DMA_TRANSFER_DEV_TO_MEM) ||
+        (dma_desc->direction == DMA_TRANSFER_MEM_TO_DEV)) {
         if (params->peri_reqno >= DMA_MAX_PERIPH_REQ) {
             return ARM_DRIVER_ERROR_PARAMETER;
         }
     }
 
-    dma_desc.periph_num = (uint8_t) params->peri_reqno;
-    dma_desc.dst_addr   = LocalToGlobal(params->dst_addr);
-    dma_desc.src_addr   = LocalToGlobal(params->src_addr);
-    dma_desc.dst_blen   = params->burst_len;
-    dma_desc.src_blen   = params->burst_len;
-    dma_desc.total_len  = params->num_bytes;
+    dma_desc->periph_num = (uint8_t) params->peri_reqno;
+    dma_desc->dst_addr   = LocalToGlobal(params->dst_addr);
+    dma_desc->src_addr   = LocalToGlobal(params->src_addr);
+    dma_desc->total_len  = params->num_bytes;
 
-    dma_desc.dst_bsize  = params->burst_size;
+    if (user_mcode) {
+        return ARM_DRIVER_OK;
+    }
+
+    dma_desc->dst_blen   = params->burst_len;
+    dma_desc->src_blen   = params->burst_len;
+    dma_desc->dst_bsize  = params->burst_size;
 
     if (params->dir == ARM_DMA_MEM_TO_MEM) {
-        while ((dma_desc.dst_addr | dma_desc.src_addr | dma_desc.total_len) &
-               ((1 << dma_desc.dst_bsize) - 1))
+        while ((dma_desc->dst_addr | dma_desc->src_addr | dma_desc->total_len) &
+               ((1 << dma_desc->dst_bsize) - 1))
         {
-            dma_desc.dst_bsize = dma_desc.dst_bsize - 1;
+            dma_desc->dst_bsize = dma_desc->dst_bsize - 1;
         }
     } else {
-        if ((dma_desc.dst_addr | dma_desc.src_addr | dma_desc.total_len) &
-            ((1 << dma_desc.dst_bsize) - 1))
+        if ((dma_desc->dst_addr | dma_desc->src_addr | dma_desc->total_len) &
+            ((1 << dma_desc->dst_bsize) - 1))
         {
             return ARM_DMA_ERROR_UNALIGNED;
         }
     }
 
-    dma_desc.src_bsize = dma_desc.dst_bsize;
-
-    dma_copy_desc_info(dma_cfg, channel_num, &dma_desc);
+    dma_desc->src_bsize = dma_desc->dst_bsize;
 
     return ARM_DRIVER_OK;
 }
@@ -712,13 +759,7 @@ static int32_t DMA_Stop(DMA_Handle_Type *handle, DMA_RESOURCES *DMA)
         dma_disable_interrupt(DMA->regs, event_index);
         dma_clear_interrupt(DMA->regs, event_index);
         NVIC_DisableIRQ((IRQn_Type) (DMA->irq_start + event_index));
-        DMA_UnbindEventFromChannel(dma_cfg, event_index, channel_num);
-        dma_release_channel(dma_cfg, channel_num);
-        state->active          = 0U;
-        state->channel_num     = DMA_INVALID_CHANNEL_NUM;
-        state->snapshot_valid  = 1U;
-        state->snapshot_count  = transferred_count;
-        state->snapshot_status = ARM_DRIVER_OK;
+        DMA_RetireTransfer(DMA, event_index, transferred_count, ARM_DRIVER_OK);
         DMA_CriticalSectionExit(primask);
         return ARM_DRIVER_OK;
     }
@@ -755,13 +796,7 @@ static int32_t DMA_Stop(DMA_Handle_Type *handle, DMA_RESOURCES *DMA)
     DMA_InvalidateDCache(desc_info);
     transferred_count = DMA_GetTransferredCount(DMA, channel_num, desc_info);
 
-    DMA_UnbindEventFromChannel(dma_cfg, event_index, channel_num);
-    dma_release_channel(dma_cfg, channel_num);
-    state->active          = 0U;
-    state->channel_num     = DMA_INVALID_CHANNEL_NUM;
-    state->snapshot_valid  = 1U;
-    state->snapshot_count  = transferred_count;
-    state->snapshot_status = ARM_DRIVER_OK;
+    DMA_RetireTransfer(DMA, event_index, transferred_count, ARM_DRIVER_OK);
 
     DMA_CriticalSectionExit(primask);
 
@@ -856,6 +891,17 @@ static int32_t DMA_Start(DMA_Handle_Type *handle, ARM_DMA_PARAMS *params, DMA_RE
         return ARM_DRIVER_ERROR_BUSY;
     }
 
+    if (dma_debug_is_busy(DMA->regs)) {
+        DMA_CriticalSectionExit(primask);
+        return ARM_DRIVER_ERROR_BUSY;
+    }
+
+    ret = DMA_PrepareDesc(params, state->channel_flags, &desc_info);
+    if (ret) {
+        DMA_CriticalSectionExit(primask);
+        return ret;
+    }
+
     ch_ret = DMA_AllocateStoppedChannel(DMA);
     if (ch_ret < 0) {
         DMA_CriticalSectionExit(primask);
@@ -881,80 +927,19 @@ static int32_t DMA_Start(DMA_Handle_Type *handle, ARM_DMA_PARAMS *params, DMA_RE
     state->active      = 1U;
     state->channel_num = channel_num;
 
-    if (dma_debug_is_busy(DMA->regs)) {
-        DMA_UnbindEventFromChannel(dma_cfg, event_index, channel_num);
-        dma_release_channel(dma_cfg, channel_num);
-        state->active      = 0U;
-        state->channel_num = DMA_INVALID_CHANNEL_NUM;
-        DMA_CriticalSectionExit(primask);
-        return ARM_DRIVER_ERROR_BUSY;
-    }
-
-    memset((void *) &desc_info, 0, sizeof(desc_info));
+    dma_copy_desc_info(dma_cfg, channel_num, &desc_info);
 
     /* Check for user provided microcode */
-    if (dma_get_channel_flags(dma_cfg, channel_num) & DMA_CHANNEL_FLAG_USE_USER_MCODE) {
-        opcode_buf = dma_get_opcode_buf(dma_cfg, channel_num);
-
-        if (params->dir == ARM_DMA_MEM_TO_MEM) {
-            desc_info.direction = DMA_TRANSFER_MEM_TO_MEM;
-        } else if (params->dir == ARM_DMA_MEM_TO_DEV) {
-            desc_info.direction = DMA_TRANSFER_MEM_TO_DEV;
-        } else if (params->dir == ARM_DMA_DEV_TO_MEM) {
-            desc_info.direction = DMA_TRANSFER_DEV_TO_MEM;
-        } else {
-            DMA_UnbindEventFromChannel(dma_cfg, event_index, channel_num);
-            dma_release_channel(dma_cfg, channel_num);
-            state->active      = 0U;
-            state->channel_num = DMA_INVALID_CHANNEL_NUM;
-            DMA_CriticalSectionExit(primask);
-            return ARM_DRIVER_ERROR_PARAMETER;
-        }
-
-        if ((desc_info.direction == DMA_TRANSFER_DEV_TO_MEM) ||
-            (desc_info.direction == DMA_TRANSFER_MEM_TO_DEV))
-        {
-            if (params->peri_reqno >= DMA_MAX_PERIPH_REQ) {
-                DMA_UnbindEventFromChannel(dma_cfg, event_index, channel_num);
-                dma_release_channel(dma_cfg, channel_num);
-                state->active      = 0U;
-                state->channel_num = DMA_INVALID_CHANNEL_NUM;
-                DMA_CriticalSectionExit(primask);
-                return ARM_DRIVER_ERROR_PARAMETER;
-            }
-        }
-
-        desc_info.src_addr   = LocalToGlobal(params->src_addr);
-        desc_info.dst_addr   = LocalToGlobal(params->dst_addr);
-        desc_info.total_len  = params->num_bytes;
-        desc_info.periph_num = (uint8_t) params->peri_reqno;
-
-        dma_copy_desc_info(dma_cfg, channel_num, &desc_info);
-    } else {
-        ret = DMA_CopyDesc(channel_num, params, DMA);
-        if (ret < 0) {
-            DMA_UnbindEventFromChannel(dma_cfg, event_index, channel_num);
-            dma_release_channel(dma_cfg, channel_num);
-            state->active      = 0U;
-            state->channel_num = DMA_INVALID_CHANNEL_NUM;
-            DMA_CriticalSectionExit(primask);
-            return ret;
-        }
-
-        ret = dma_generate_opcode(dma_cfg, channel_num);
-        if (!ret) {
-            DMA_UnbindEventFromChannel(dma_cfg, event_index, channel_num);
-            dma_release_channel(dma_cfg, channel_num);
-            state->active      = 0U;
-            state->channel_num = DMA_INVALID_CHANNEL_NUM;
-            DMA_CriticalSectionExit(primask);
-            return ARM_DMA_ERROR_BUFFER;
+    if (!(state->channel_flags & DMA_CHANNEL_FLAG_USE_USER_MCODE)) {
+        if (!dma_generate_opcode(dma_cfg, channel_num)) {
+            ret = ARM_DMA_ERROR_BUFFER;
+            goto release_channel;
         }
 
         /* Flush the Cache now */
-        opcode_buf = dma_get_opcode_buf(dma_cfg, channel_num);
-        RTSS_CleanDCache_by_Addr(opcode_buf, DMA_MICROCODE_SIZE);
+        RTSS_CleanDCache_by_Addr(dma_get_opcode_buf(dma_cfg, channel_num), DMA_MICROCODE_SIZE);
     }
+    opcode_buf = dma_get_opcode_buf(dma_cfg, channel_num);
 
     /* Assign the callback against the allocated event_index */
     DMA->cb_event[event_index] = params->cb_event;
@@ -1000,6 +985,12 @@ static int32_t DMA_Start(DMA_Handle_Type *handle, ARM_DMA_PARAMS *params, DMA_RE
     DMA_CriticalSectionExit(primask);
 
     return ARM_DRIVER_OK;
+
+release_channel:
+    DMA_ReleaseHandleChannel(DMA, event_index);
+    DMA_CriticalSectionExit(primask);
+
+    return ret;
 }
 
 /**
@@ -1452,14 +1443,7 @@ static void DMA_IRQHandler(uint8_t event_idx, DMA_RESOURCES *DMA)
     if (state->active && (state->channel_num == channel_num)) {
         dma_disable_interrupt(DMA->regs, event_idx);
         NVIC_DisableIRQ((IRQn_Type) (DMA->irq_start + event_idx));
-        DMA_UnbindEventFromChannel(dma_cfg, event_idx, channel_num);
-        dma_release_channel(dma_cfg, channel_num);
-
-        state->active          = 0U;
-        state->channel_num     = DMA_INVALID_CHANNEL_NUM;
-        state->snapshot_valid  = 1U;
-        state->snapshot_count  = desc_info->total_len;
-        state->snapshot_status = ARM_DRIVER_OK;
+        DMA_RetireTransfer(DMA, event_idx, desc_info->total_len, ARM_DRIVER_OK);
         cb_event               = DMA->cb_event[event_idx];
         peri_num               = (int8_t) desc_info->periph_num;
         do_callback            = 1U;
@@ -1519,13 +1503,7 @@ static void DMA_AbortIRQHandler(DMA_RESOURCES *DMA)
             if (state->active && (state->channel_num == channel_num)) {
                 dma_disable_interrupt(DMA->regs, event_idx);
                 NVIC_DisableIRQ((IRQn_Type) (DMA->irq_start + event_idx));
-                DMA_UnbindEventFromChannel(dma_cfg, event_idx, channel_num);
-                dma_release_channel(dma_cfg, channel_num);
-                state->active          = 0U;
-                state->channel_num     = DMA_INVALID_CHANNEL_NUM;
-                state->snapshot_valid  = 1U;
-                state->snapshot_count  = transferred_count;
-                state->snapshot_status = ARM_DMA_ERROR_FAULT;
+                DMA_RetireTransfer(DMA, event_idx, transferred_count, ARM_DMA_ERROR_FAULT);
                 cb_event               = DMA->cb_event[event_idx];
                 peri_num               = (int8_t) desc_info->periph_num;
                 do_callback            = 1U;
@@ -1562,13 +1540,7 @@ static void DMA_AbortIRQHandler(DMA_RESOURCES *DMA)
                 dma_disable_interrupt(DMA->regs, event_idx);
                 dma_clear_interrupt(DMA->regs, event_idx);
                 NVIC_DisableIRQ((IRQn_Type) (DMA->irq_start + event_idx));
-                DMA_UnbindEventFromChannel(dma_cfg, event_idx, channel_num);
-                dma_release_channel(dma_cfg, channel_num);
-                state->active          = 0U;
-                state->channel_num     = DMA_INVALID_CHANNEL_NUM;
-                state->snapshot_valid  = 1U;
-                state->snapshot_count  = transferred_count;
-                state->snapshot_status = ARM_DMA_ERROR_FAULT;
+                DMA_RetireTransfer(DMA, event_idx, transferred_count, ARM_DMA_ERROR_FAULT);
                 cb_event               = DMA->cb_event[event_idx];
                 peri_num               = (int8_t) desc_info->periph_num;
                 do_callback            = 1U;
