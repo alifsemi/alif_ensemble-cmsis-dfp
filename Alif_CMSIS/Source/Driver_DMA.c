@@ -766,6 +766,45 @@ static int32_t DMA_Stop(DMA_Handle_Type *handle, DMA_RESOURCES *DMA)
 }
 
 /**
+ * \fn          int8_t DMA_AllocateStoppedChannel(DMA_RESOURCES *DMA)
+ * \brief       Allocate first channel whose thread state is STOPPED
+ * \param[in]   DMA  Pointer to DMA resources
+ * \return      int8_t selected channel number or -1 if unavailable
+ */
+static int8_t DMA_AllocateStoppedChannel(DMA_RESOURCES *DMA)
+{
+    dma_config_info_t *dma_cfg = &DMA->cfg;
+    uint8_t            skipped_channels[DMA_MAX_CHANNELS];
+    uint8_t            skipped_count = 0U;
+    uint8_t            alloc_count;
+    uint8_t            channel_num;
+    int8_t             ch_ret = -1;
+
+    for (alloc_count = 0U; alloc_count < DMA_MAX_CHANNELS; alloc_count++) {
+        ch_ret = dma_allocate_channel(dma_cfg);
+        if (ch_ret < 0) {
+            break;
+        }
+
+        channel_num = (uint8_t) ch_ret;
+        if (dma_get_channel_status(DMA->regs, channel_num) == DMA_THREAD_STATUS_STOPPED) {
+            break;
+        }
+
+        skipped_channels[skipped_count] = channel_num;
+        skipped_count++;
+        ch_ret = -1;
+    }
+
+    while (skipped_count > 0U) {
+        skipped_count--;
+        dma_release_channel(dma_cfg, skipped_channels[skipped_count]);
+    }
+
+    return ch_ret;
+}
+
+/**
   \fn          int32_t DMA_Start(DMA_Handle_Type *handle,
                                  ARM_DMA_PARAMS  *params,
                                  DMA_RESOURCES   *DMA)
@@ -814,12 +853,13 @@ static int32_t DMA_Start(DMA_Handle_Type *handle, ARM_DMA_PARAMS *params, DMA_RE
         return ARM_DRIVER_ERROR_BUSY;
     }
 
-    ch_ret = dma_allocate_channel(dma_cfg);
+    ch_ret = DMA_AllocateStoppedChannel(DMA);
     if (ch_ret < 0) {
         DMA_CriticalSectionExit(primask);
         return ARM_DRIVER_ERROR_BUSY;
     }
     channel_num = (uint8_t) ch_ret;
+
     DMA_BindEventToChannel(dma_cfg, event_index, channel_num);
     DMA_InitDescDefaults(channel_num, DMA);
 
@@ -845,15 +885,6 @@ static int32_t DMA_Start(DMA_Handle_Type *handle, ARM_DMA_PARAMS *params, DMA_RE
         state->channel_num = DMA_INVALID_CHANNEL_NUM;
         DMA_CriticalSectionExit(primask);
         return ARM_DRIVER_ERROR_BUSY;
-    }
-
-    if (dma_get_channel_status(DMA->regs, channel_num) != DMA_THREAD_STATUS_STOPPED) {
-        DMA_UnbindEventFromChannel(dma_cfg, event_index, channel_num);
-        dma_release_channel(dma_cfg, channel_num);
-        state->active      = 0U;
-        state->channel_num = DMA_INVALID_CHANNEL_NUM;
-        DMA_CriticalSectionExit(primask);
-        return ARM_DMA_ERROR_BUSY;
     }
 
     memset((void *) &desc_info, 0, sizeof(desc_info));
