@@ -27,9 +27,17 @@
 #include "services_lib_linux.h"
 #else
 #include "services_lib_interface.h"
+#include "sys_utils.h"
 #endif
 
 #define PERFORMANCE_TESTS 0
+
+#undef TEST_64K
+#define PLAIN_BUF_ADDR   0x02000000
+#define CIPHER_BUF_ADDR  0x02020000
+#define DATA_LEN         (128*1024)
+
+#define TEST_AES_KCP
 
 static char s_print_buf[256] = {0};
 
@@ -39,7 +47,7 @@ static char s_print_buf[256] = {0};
  * @param buf
  * @param length
  */
-static void fill_print_buf(uint8_t *buf, uint32_t length)
+char * fill_print_buf(uint8_t *buf, uint32_t length)
 {
     length         *= 2;  // 1 byte == 2 characters
     s_print_buf[0]  = 0;
@@ -50,44 +58,228 @@ static void fill_print_buf(uint8_t *buf, uint32_t length)
         strcat(s_print_buf, temp_buf);
     }
     s_print_buf[length] = 0;
+  return s_print_buf;
 }
 
 /**
- * @brief Test MBEDTLS AES
+ * @brief Direction passed to set_key and crypt
+ *
+ * ECB and CBC must match the operation. CTR and OFB build the keystream
+ * with the forward cipher, so both directions use encrypt.
  */
-static void test_mbedtls_aes(uint32_t services_handle)
+static uint32_t aes_test_direction(uint32_t crypt_type, uint32_t operation)
 {
-    // Test vectors
-    // https://csrc.nist.gov/CSRC/media/Projects/Cryptographic-Standards-and-Guidelines/documents/examples/AES_OFB.pdf
-    // https://csrc.nist.gov/CSRC/media/Projects/Cryptographic-Standards-and-Guidelines/documents/examples/AES_CBC.pdf
-    // https://csrc.nist.gov/CSRC/media/Projects/Cryptographic-Standards-and-Guidelines/documents/examples/AES_CTR.pdf
-    // https://csrc.nist.gov/CSRC/media/Projects/Cryptographic-Standards-and-Guidelines/documents/examples/AES_ECB.pdf
-    static const uint8_t PLAIN[] = {
-        0x6B,
-        0xC1,
-        0xBE,
-        0xE2,
-        0x2E,
-        0x40,
-        0x9F,
-        0x96,
-        0xE9,
-        0x3D,
-        0x7E,
-        0x11,
-        0x73,
-        0x93,
-        0x17,
-        0x2A
-    };
+  if (crypt_type == MBEDTLS_AES_CRYPT_CTR ||
+      crypt_type == MBEDTLS_AES_CRYPT_OFB)
+  {
+    return MBEDTLS_OP_ENCRYPT;
+  }
+  return operation;
+}
+
+#ifdef TEST_64K
+#if !defined(A32_LINUX)
+static void aes_clean_cache(uint32_t addr, uint32_t len)
+{
+  if ((0 != addr) && (0 != len))
+  {
+    RTSS_CleanDCache_by_Addr((uint32_t *)addr, (int32_t)len);
+  }
+}
+
+static void aes_invalidate_cache(uint32_t addr, uint32_t len)
+{
+  if ((0 != addr) && (0 != len))
+  {
+    RTSS_InvalidateDCache_by_Addr((uint32_t *)addr, (int32_t)len);
+  }
+}
+#else
+static void aes_clean_cache(uint32_t addr, uint32_t len)
+{
+  (void)addr;
+  (void)len;
+}
+
+static void aes_invalidate_cache(uint32_t addr, uint32_t len)
+{
+  (void)addr;
+  (void)len;
+}
+#endif
+
+/**
+ * @brief Original plaintext byte at index: 0x20, 0x21, 0x22, ...
+ */
+static uint8_t aes_plain_byte(uint32_t index)
+{
+  return (uint8_t)(0x20u + index);
+}
+
+/**
+ * @brief Encrypt then decrypt one AES mode past the 64KB CC312 DMA limit
+ *
+ * Plaintext is filled at PLAIN_BUF_ADDR. Ciphertext is written to
+ * CIPHER_BUF_ADDR, then decrypted back over the plaintext buffer and
+ * compared with the original pattern.
+ */
+static void test_mbedtls_aes_mode(uint32_t services_handle,
+                                  int multipart,
+                                  const char *name,
+                                  uint32_t crypt_type,
+                                  const uint8_t *key_bytes,
+                                  const uint8_t *iv_init)
+{
+  uint32_t error_code;
+  uint32_t aes_ctx[24];
+  uint8_t iv[MBEDTLS_AES_BLOCK_SIZE];
+  uint8_t key[MBEDTLS_AES_KEY_256 / 8];
+  uint8_t *plain = (uint8_t *)PLAIN_BUF_ADDR;
+  uint8_t *cipher = (uint8_t *)CIPHER_BUF_ADDR;
+  const char *api = multipart ? "Multi-part" : "Single-part";
+  const uint32_t length = DATA_LEN;
+  const uint32_t key_bits = MBEDTLS_AES_KEY_256;
+  uint32_t direction;
+
+  TEST_print(services_handle,
+             "%s AES %s of %u bytes (plain 0x%08X, cipher 0x%08X):\n",
+             api, name, length, PLAIN_BUF_ADDR, CIPHER_BUF_ADDR);
+
+  for (uint32_t i = 0; i < length; i++)
+  {
+    plain[i] = aes_plain_byte(i);
+  }
+
+  memcpy(iv, iv_init, sizeof(iv));
+  memcpy(key, key_bytes, sizeof(key));
+  direction = aes_test_direction(crypt_type, MBEDTLS_OP_ENCRYPT);
+
+  /* Clear leftover ciphertext from the previous mode. */
+  memset(cipher, 0, length);
+
+  if (multipart)
+  {
+    memset(aes_ctx, 0, sizeof(aes_ctx));
+    SERVICES_cryptocell_mbedtls_aes_init(services_handle, &error_code,
+                                         (uint32_t)aes_ctx);
+    aes_clean_cache((uint32_t)key, key_bits / 8);
+    SERVICES_cryptocell_mbedtls_aes_set_key(services_handle, &error_code,
+                                            (uint32_t)aes_ctx, (uint32_t)key,
+                                            key_bits, direction);
+    aes_clean_cache((uint32_t)iv, MBEDTLS_AES_BLOCK_SIZE);
+    aes_clean_cache((uint32_t)plain, length);
+    aes_clean_cache((uint32_t)cipher, length);
+    SERVICES_cryptocell_mbedtls_aes_crypt(services_handle, &error_code,
+                                          (uint32_t)aes_ctx, crypt_type,
+                                          direction, length, (uint32_t)iv,
+                                          (uint32_t)plain, (uint32_t)cipher);
+    aes_invalidate_cache((uint32_t)cipher, length);
+    aes_invalidate_cache((uint32_t)iv, MBEDTLS_AES_BLOCK_SIZE);
+  }
+  else
+  {
+    aes_clean_cache((uint32_t)key, key_bits / 8);
+    aes_clean_cache((uint32_t)iv, MBEDTLS_AES_BLOCK_SIZE);
+    aes_clean_cache((uint32_t)plain, length);
+    aes_clean_cache((uint32_t)cipher, length);
+    SERVICES_cryptocell_mbedtls_aes(services_handle, &error_code,
+                                    (uint32_t)key, key_bits, direction,
+                                    crypt_type, (uint32_t)iv, length,
+                                    (uint32_t)plain, (uint32_t)cipher);
+    aes_invalidate_cache((uint32_t)cipher, length);
+    aes_invalidate_cache((uint32_t)iv, MBEDTLS_AES_BLOCK_SIZE);
+  }
+
+  TEST_print(services_handle,
+             "** TEST AES %s encrypt                             service_resp=0x%08X\n",
+             name, error_code);
+  if (error_code != 0)
+  {
+    TEST_print(services_handle, "%s AES %s encrypt FAILED\n", api, name);
+    return;
+  }
+
+  /* Two blocks: CTR and OFB share the first block when the counter starts at the IV. */
+  fill_print_buf(cipher, MBEDTLS_AES_BLOCK_SIZE * 2);
+  TEST_print(services_handle, "Encrypted data (truncated): %s...\n", s_print_buf);
+
+  if (memcmp(plain, cipher, length) == 0)
+  {
+    TEST_print(services_handle, "%s AES %s encrypt FAILED: ciphertext unchanged\n",
+               api, name);
+    return;
+  }
+
+  memcpy(iv, iv_init, sizeof(iv));
+  memcpy(key, key_bytes, sizeof(key));
+  direction = aes_test_direction(crypt_type, MBEDTLS_OP_DECRYPT);
+
+  if (multipart)
+  {
+    aes_clean_cache((uint32_t)key, key_bits / 8);
+    SERVICES_cryptocell_mbedtls_aes_set_key(services_handle, &error_code,
+                                            (uint32_t)aes_ctx, (uint32_t)key,
+                                            key_bits, direction);
+    aes_clean_cache((uint32_t)iv, MBEDTLS_AES_BLOCK_SIZE);
+    aes_clean_cache((uint32_t)cipher, length);
+    aes_clean_cache((uint32_t)plain, length);
+    SERVICES_cryptocell_mbedtls_aes_crypt(services_handle, &error_code,
+                                          (uint32_t)aes_ctx, crypt_type,
+                                          direction, length, (uint32_t)iv,
+                                          (uint32_t)cipher, (uint32_t)plain);
+    aes_invalidate_cache((uint32_t)plain, length);
+    aes_invalidate_cache((uint32_t)iv, MBEDTLS_AES_BLOCK_SIZE);
+  }
+  else
+  {
+    aes_clean_cache((uint32_t)key, key_bits / 8);
+    aes_clean_cache((uint32_t)iv, MBEDTLS_AES_BLOCK_SIZE);
+    aes_clean_cache((uint32_t)cipher, length);
+    aes_clean_cache((uint32_t)plain, length);
+    SERVICES_cryptocell_mbedtls_aes(services_handle, &error_code,
+                                    (uint32_t)key, key_bits, direction,
+                                    crypt_type, (uint32_t)iv, length,
+                                    (uint32_t)cipher, (uint32_t)plain);
+    aes_invalidate_cache((uint32_t)plain, length);
+    aes_invalidate_cache((uint32_t)iv, MBEDTLS_AES_BLOCK_SIZE);
+  }
+
+  TEST_print(services_handle,
+             "** TEST AES %s decrypt                             service_resp=0x%08X\n",
+             name, error_code);
+  if (error_code != 0)
+  {
+    TEST_print(services_handle, "%s AES %s decrypt FAILED\n", api, name);
+    return;
+  }
+
+  fill_print_buf(plain, MBEDTLS_AES_BLOCK_SIZE * 2);
+  TEST_print(services_handle, "Decrypted data (truncated): %s...\n", s_print_buf);
+
+  for (uint32_t i = 0; i < length; i++)
+  {
+    if (plain[i] != aes_plain_byte(i))
+    {
+      TEST_print(services_handle,
+                 "%s AES %s failure at offset %u\n",
+                 api, name, i);
+      return;
+    }
+  }
+
+  TEST_print(services_handle, "%s AES %s success\n", api, name);
+}
+
+/**
+ * @brief CBC, CTR, and OFB over DATA_LEN, which is past the 64KB DMA limit
+ */
+static void test_mbedtls_aes_64k(uint32_t services_handle)
+{
     static const uint8_t KEY[] = {
         0x60, 0x3D, 0xEB, 0x10, 0x15, 0xCA, 0x71, 0xBE, 0x2B, 0x73, 0xAE,
         0xF0, 0x85, 0x7D, 0x77, 0x81, 0x1F, 0x35, 0x2C, 0x07, 0x3B, 0x61,
         0x08, 0xD7, 0x2D, 0x98, 0x10, 0xA3, 0x09, 0x14, 0xDF, 0xF4
     };
-
-    // Mode-specific vectors and parameters
-    // OFB, CBC
     static const uint8_t IV[]  = {
         0x00,
         0x01,
@@ -106,145 +298,251 @@ static void test_mbedtls_aes(uint32_t services_handle)
         0x0E,
         0x0F
     };
-    // CTR
-    // IV is called NONCE, and is passed via the same parameter 'iv'
-    // static const uint8_t NONCE[] = { 0xF0, 0xF1, 0xF2, 0xF3, 0xF4, 0xF5, 0xF6, 0xF7, 0xF8, 0xF9,
-    // 0xFA, 0xFB, 0xFC, 0xFD, 0xFE, 0xFF }; ECB the parameter 'iv' is not used
+  static const struct
+  {
+    const char *name;
+    uint32_t crypt_type;
+  } modes[] = {
+    { "CBC", MBEDTLS_AES_CRYPT_CBC },
+    { "CTR", MBEDTLS_AES_CRYPT_CTR },
+    { "OFB", MBEDTLS_AES_CRYPT_OFB },
+  };
 
-    // Expected ciphertext
-    // OFB
-    // static const uint8_t CYPHER[] = { 0xDC, 0x7E, 0x84, 0xBF, 0xDA, 0x79, 0x16, 0x4B, 0x7E, 0xCD,
-    // 0x84, 0x86, 0x98, 0x5D, 0x38, 0x60 }; CBC static const uint8_t CYPHER[] = { 0xF5, 0x8C, 0x4C,
-    // 0x04, 0xD6, 0xE5, 0xF1, 0xBA, 0x77, 0x9E, 0xAB, 0xFB, 0x5F, 0x7B, 0xFB, 0xD6 }; CTR static
-    // const uint8_t CYPHER[] = { 0x60, 0x1E, 0xC3, 0x13, 0x77, 0x57, 0x89, 0xA5, 0xB7, 0xA7, 0xF5,
-    // 0x04, 0xBB, 0xF3, 0xD2, 0x28 }; ECB static const uint8_t CYPHER[] = { 0xF3, 0xEE, 0xD1, 0xBD,
-    // 0xB5, 0xD2, 0xA0, 0x3C, 0x06, 0x4B, 0x5A, 0x7E, 0x3D, 0xB1, 0x81, 0xF8 };
+  TEST_print(services_handle,
+             "Large buffers test - %dK at 0x%08X ciphertext at 0x%08X\n",
+             DATA_LEN / 1024, PLAIN_BUF_ADDR, CIPHER_BUF_ADDR);
 
-    // The parameter 'mode' is only used in ECB and CBC modes, not used in CTR and OFB
+  for (uint32_t i = 0; i < sizeof(modes) / sizeof(modes[0]); i++)
+  {
+    test_mbedtls_aes_mode(services_handle, 1,
+                          modes[i].name, modes[i].crypt_type, KEY, IV);
+    test_mbedtls_aes_mode(services_handle, 0,
+                          modes[i].name, modes[i].crypt_type, KEY, IV);
+  }
+}
+#endif // TEST_64K
+
+/**
+ * @brief Encrypt then decrypt one AES mode with a NIST example vector
+ *
+ * Two copies of the NIST plaintext block are used so ECB covers more than
+ * one block. expected is the published first ciphertext block, or NULL when
+ * the key is not the NIST AES-256 key (the KCP case).
+ * The same key is used for encryption and decryption.
+ */
+static void test_mbedtls_aes_nist_mode(uint32_t services_handle,
+                                       int multipart,
+                                       const char *name,
+                                       uint32_t crypt_type,
+                                       const uint8_t *key_bytes,
+                                       uint32_t key_bits,
+                                       const uint8_t *iv_init,
+                                       const uint8_t *expected)
+{
+  static const uint8_t PLAIN[] = { 0x6B, 0xC1, 0xBE, 0xE2, 0x2E, 0x40, 0x9F, 0x96,
+                                   0xE9, 0x3D, 0x7E, 0x11, 0x73, 0x93, 0x17, 0x2A };
+  uint32_t error_code;
+  uint32_t aes_ctx[24];
+  uint8_t iv[MBEDTLS_AES_BLOCK_SIZE];
 
     uint8_t key[MBEDTLS_AES_KEY_256 / 8];
-    uint8_t iv[MBEDTLS_AES_BLOCK_SIZE];
-    uint8_t buf[MBEDTLS_AES_BLOCK_SIZE];
+    uint8_t buf[MBEDTLS_AES_BLOCK_SIZE * 2];
+    uint8_t saved[MBEDTLS_AES_BLOCK_SIZE * 2];
+  const char *api = multipart ? "Multi-part" : "Single-part";
+  const
 
-    uint32_t aes_ctx[24] = {0};
+    uint32_t length = sizeof(buf);
 
-    uint32_t error_code;
+    uint32_t direction;
+    TEST_print(services_handle,
+             "%s AES %s of %u bytes (data 0x%08X):\n",
+             api, name, length, (uint32_t)buf);
 
-    // Multi-part AES tests
-    TEST_print(services_handle, "Multi-part AES:\n");
+  memcpy(buf, PLAIN, sizeof(PLAIN));
+  memcpy(buf + MBEDTLS_AES_BLOCK_SIZE, PLAIN, sizeof(PLAIN));
+  memcpy(saved, buf, length);
+  memcpy(iv, iv_init, sizeof(iv));
+  memcpy(key, key_bytes, key_bits / 8);
+  direction = aes_test_direction(crypt_type, MBEDTLS_OP_ENCRYPT);
 
-    // Initialize aes engine
+  if (multipart)
+  {
+    memset(aes_ctx, 0, sizeof(aes_ctx));
     SERVICES_cryptocell_mbedtls_aes_init(services_handle, &error_code, (uint32_t) aes_ctx);
-    TEST_print(services_handle,
-               "** TEST SERVICES_cryptocell_mbedtls_aes_init           service_resp=0x%08X\n",
-               error_code);
-
-    memcpy(key, KEY, sizeof(key));
-    memcpy(buf, PLAIN, sizeof(buf));
-
-    // encrypt
-    memcpy(iv, IV, sizeof(iv));
-    // set key into context
     SERVICES_cryptocell_mbedtls_aes_set_key(services_handle,
                                             &error_code,
                                             (uint32_t) aes_ctx,
                                             (uint32_t) key,
-                                            MBEDTLS_AES_KEY_256,
-                                            MBEDTLS_OP_ENCRYPT);
-    TEST_print(services_handle,
-               "** TEST SERVICES_cryptocell_mbedtls_aes_set_key        service_resp=0x%08X\n",
-               error_code);
-
-    // perform cryptographic operation
+                                            key_bits, direction);
     SERVICES_cryptocell_mbedtls_aes_crypt(services_handle,
                                           &error_code,
-                                          (uint32_t) aes_ctx,
-                                          MBEDTLS_AES_CRYPT_OFB,
-                                          MBEDTLS_OP_ENCRYPT,  // not used in CTR and OFB modes
-                                          sizeof(buf),
-                                          (uint32_t) iv,  // not used in ECB mode
+                                          (uint32_t) aes_ctx, crypt_type,
+                                          direction, length,
+                                          (uint32_t) iv,
                                           (uint32_t) buf,
                                           (uint32_t) buf);
+  }
+  else
+  {
+    SERVICES_cryptocell_mbedtls_aes(services_handle, &error_code,
+                                    (uint32_t)key, key_bits, direction,
+                                    crypt_type, (uint32_t)iv, length,
+                                    (uint32_t)buf, (uint32_t)buf);
+  }
 
     TEST_print(services_handle,
-               "** TEST SERVICES_cryptocell_mbedtls_aes_crypt          service_resp=0x%08X\n",
+             "** TEST AES %s encrypt                             service_resp=0x%08X\n",
+             name,
                error_code);
+  if (error_code != 0)
+  {
+    TEST_print(services_handle, "%s AES %s encrypt FAILED\n", api, name);
+    return;
+  }
+
+  /* fill_print_buf reads 2x the requested length; one block stays inside the buffer */
 
     fill_print_buf(buf, MBEDTLS_AES_BLOCK_SIZE);
-    TEST_print(services_handle, "Encrypted data: %s\n", s_print_buf);
+    TEST_print(services_handle, "Encrypted data (truncated): %s...\n", s_print_buf);
 
-    // decrypt
-    memcpy(iv, IV, sizeof(iv));
-    // set key into context
+  if (memcmp(saved, buf, length) == 0)
+  {
+    TEST_print(services_handle, "%s AES %s encrypt FAILED: ciphertext unchanged\n",
+               api, name);
+    return;
+  }
+
+  if (expected != NULL &&
+      memcmp(buf, expected, MBEDTLS_AES_BLOCK_SIZE) != 0)
+  {
+    TEST_print(services_handle, "%s AES %s failure: ciphertext mismatch\n",
+               api, name);
+    return;
+  }
+    memcpy(iv, iv_init, sizeof(iv));
+  memcpy(key, key_bytes, key_bits / 8);
+  direction = aes_test_direction(crypt_type, MBEDTLS_OP_DECRYPT);
+
+  if (multipart)
+  {
     SERVICES_cryptocell_mbedtls_aes_set_key(services_handle,
                                             &error_code,
                                             (uint32_t) aes_ctx,
                                             (uint32_t) key,
-                                            MBEDTLS_AES_KEY_256,
-                                            MBEDTLS_OP_DECRYPT);
-    TEST_print(services_handle,
-               "** TEST SERVICES_cryptocell_mbedtls_aes_set_key        service_resp=0x%08X\n",
-               error_code);
-
-    // perform cryptographic operation
+                                            key_bits, direction);
     SERVICES_cryptocell_mbedtls_aes_crypt(services_handle,
                                           &error_code,
-                                          (uint32_t) aes_ctx,
-                                          MBEDTLS_AES_CRYPT_OFB,
-                                          MBEDTLS_OP_DECRYPT,  // not used in CTR and OFB modes
-                                          sizeof(buf),
-                                          (uint32_t) iv,  // not used in ECB mode
+                                          (uint32_t) aes_ctx, crypt_type,
+                                          direction, length,
+                                          (uint32_t) iv,
                                           (uint32_t) buf,
                                           (uint32_t) buf);
-    TEST_print(services_handle,
-               "** TEST SERVICES_cryptocell_mbedtls_aes_crypt          service_resp=0x%08X\n",
-               error_code);
-
-    fill_print_buf(buf, MBEDTLS_AES_BLOCK_SIZE);
-    TEST_print(services_handle, "Decrypted data: %s\n", s_print_buf);
-
-    // Single-part AES tests
-    TEST_print(services_handle, "Singe-part AES:\n");
-
-    // encrypt
-    memcpy(iv, IV, sizeof(iv));
+  }
+  else
+  {
     SERVICES_cryptocell_mbedtls_aes(services_handle,
                                     &error_code,
-                                    (uint32_t) key,
-                                    MBEDTLS_AES_KEY_256,
-                                    MBEDTLS_OP_ENCRYPT,
-                                    MBEDTLS_AES_CRYPT_OFB,
-                                    (uint32_t) iv,
-                                    sizeof(buf),
+                                    (uint32_t) key, key_bits, direction,
+                                    crypt_type,
+                                    (uint32_t) iv, length,
                                     (uint32_t) buf,
                                     (uint32_t) buf);
+  }
 
     TEST_print(services_handle,
-               "** TEST SERVICES_cryptocell_mbedtls_aes - encrypt      service_resp=0x%08X\n",
+             "** TEST AES %s decrypt                             service_resp=0x%08X\n",
+             name,
                error_code);
+  if (error_code != 0)
+  {
+    TEST_print(services_handle, "%s AES %s decrypt FAILED\n", api, name);
+    return;
+  }
 
     fill_print_buf(buf, MBEDTLS_AES_BLOCK_SIZE);
-    TEST_print(services_handle, "Encrypted data: %s\n", s_print_buf);
+    TEST_print(services_handle, "Decrypted data (truncated): %s...\n", s_print_buf);
 
-    // decrypt
-    memcpy(iv, IV, sizeof(iv));
-    SERVICES_cryptocell_mbedtls_aes(services_handle,
-                                    &error_code,
-                                    (uint32_t) key,
-                                    MBEDTLS_AES_KEY_256,
-                                    MBEDTLS_OP_DECRYPT,
-                                    MBEDTLS_AES_CRYPT_OFB,
-                                    (uint32_t) iv,
-                                    sizeof(buf),
-                                    (uint32_t) buf,
-                                    (uint32_t) buf);
+  for(uint32_t i = 0; i < length; i++)
+  {
+    if (buf[i] != saved[i])
+    {
+      TEST_print(services_handle,
+                 "%s AES %s failure at offset %u\n",
+                 api, name, i);
+      return;
+    }
+  }
 
-    TEST_print(services_handle,
-               "** TEST SERVICES_cryptocell_mbedtls_aes - decrypt      service_resp=0x%08X\n",
-               error_code);
+  TEST_print(services_handle, "%s AES %s success\n", api, name);
+}
 
-    fill_print_buf(buf, MBEDTLS_AES_BLOCK_SIZE);
-    TEST_print(services_handle, "Decrypted data: %s\n", s_print_buf);
+/**
+ * @brief Test MBEDTLS AES with the NIST AES-256 example vectors
+ *
+ * https://csrc.nist.gov/CSRC/media/Projects/Cryptographic-Standards-and-Guidelines/documents/examples/AES_ECB.pdf
+ * https://csrc.nist.gov/CSRC/media/Projects/Cryptographic-Standards-and-Guidelines/documents/examples/AES_CBC.pdf
+ * https://csrc.nist.gov/CSRC/media/Projects/Cryptographic-Standards-and-Guidelines/documents/examples/AES_CTR.pdf
+ * https://csrc.nist.gov/CSRC/media/Projects/Cryptographic-Standards-and-Guidelines/documents/examples/AES_OFB.pdf
+ */
+static void test_mbedtls_aes(uint32_t services_handle)
+{
+  static const uint8_t KEY[] = { 0x60, 0x3D, 0xEB, 0x10, 0x15, 0xCA, 0x71, 0xBE,
+                                 0x2B, 0x73, 0xAE, 0xF0, 0x85, 0x7D, 0x77, 0x81,
+                                 0x1F, 0x35, 0x2C, 0x07, 0x3B, 0x61, 0x08, 0xD7,
+                                 0x2D, 0x98, 0x10, 0xA3, 0x09, 0x14, 0xDF, 0xF4 };
+  static const uint8_t IV[] = { 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07,
+                                0x08, 0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x0E, 0x0F };
+  static const uint8_t CTR_NONCE[] = { 0xF0, 0xF1, 0xF2, 0xF3, 0xF4, 0xF5, 0xF6, 0xF7,
+                                       0xF8, 0xF9, 0xFA, 0xFB, 0xFC, 0xFD, 0xFE, 0xFF };
+  static const uint8_t ECB_CIPHER[] = { 0xF3, 0xEE, 0xD1, 0xBD, 0xB5, 0xD2, 0xA0, 0x3C,
+                                        0x06, 0x4B, 0x5A, 0x7E, 0x3D, 0xB1, 0x81, 0xF8 };
+  static const uint8_t CBC_CIPHER[] = { 0xF5, 0x8C, 0x4C, 0x04, 0xD6, 0xE5, 0xF1, 0xBA,
+                                        0x77, 0x9E, 0xAB, 0xFB, 0x5F, 0x7B, 0xFB, 0xD6 };
+  static const uint8_t CTR_CIPHER[] = { 0x60, 0x1E, 0xC3, 0x13, 0x77, 0x57, 0x89, 0xA5,
+                                        0xB7, 0xA7, 0xF5, 0x04, 0xBB, 0xF3, 0xD2, 0x28 };
+  static const uint8_t OFB_CIPHER[] = { 0xDC, 0x7E, 0x84, 0xBF, 0xDA, 0x79, 0x16, 0x4B,
+                                        0x7E, 0xCD, 0x84, 0x86, 0x98, 0x5D, 0x38, 0x60 };
+  static const struct
+  {
+    const char *name;
+    uint32_t crypt_type;
+    const uint8_t *iv;
+    const uint8_t *cipher;
+  } modes[] = {
+    { "ECB", MBEDTLS_AES_CRYPT_ECB, IV,        ECB_CIPHER },
+    { "CBC", MBEDTLS_AES_CRYPT_CBC, IV,        CBC_CIPHER },
+    { "CTR", MBEDTLS_AES_CRYPT_CTR, CTR_NONCE, CTR_CIPHER },
+    { "OFB",
+                                    MBEDTLS_AES_CRYPT_OFB, IV,        OFB_CIPHER },
+  };
+
+    TEST_print(services_handle, "NIST vectors test\n");
+
+  for(uint32_t i = 0; i < sizeof(modes) / sizeof(modes[0]); i++)
+  {
+    test_mbedtls_aes_nist_mode(services_handle, 1,
+                               modes[i].name, modes[i].crypt_type,
+                               KEY, MBEDTLS_AES_KEY_256,
+                               modes[i].iv, modes[i].cipher);
+    test_mbedtls_aes_nist_mode(services_handle, 0,
+                               modes[i].name, modes[i].crypt_type,
+                               KEY, MBEDTLS_AES_KEY_256,
+                               modes[i].iv, modes[i].cipher);
+  }
+
+#ifdef TEST_AES_KCP
+  /* SE_KEY_ID_KCP. Both directions select the OTP KCP. */
+  static const uint8_t KEY_KCP_ID[MBEDTLS_AES_KEY_128 / 8] = {0x02, 0x00, 0x00, 0x00};
+
+  test_mbedtls_aes_nist_mode(services_handle, 0, "ECB KCP",
+                             MBEDTLS_AES_CRYPT_ECB,
+                             KEY_KCP_ID, MBEDTLS_AES_KEY_128,
+                             IV, NULL);
+#endif
+
+#ifdef TEST_64K
+  test_mbedtls_aes_64k(services_handle);
+#endif
 }
 
 /**
@@ -349,6 +647,8 @@ static void test_mbedtls_cmac(uint32_t services_handle)
     };
     uint32_t block1_len = 64;
 
+  // Expected CMAC: 51f0bebf7e3b9d92fc49741779363cfe
+
     // Multi-part CMAC tests
     TEST_print(services_handle, "Multi-part CMAC:\n");
 
@@ -443,9 +743,7 @@ static void test_mbedtls_ccm(uint32_t services_handle)
                                    0xEC, 0xCD, 0x97, 0xE7, 0x0B, 0x61, 0x76, 0xAA, 0xD9, 0xA4, 0x42,
                                    0x8A, 0xA5, 0x48, 0x43, 0x92, 0xFB, 0xC1, 0xB0, 0x99, 0x51};
     static const size_t TAG_LEN = 8;
-
-#define DATA_LEN 32
-    uint8_t output[DATA_LEN];
+    uint8_t output[32];
 
 #define MBEDTLS_CIPHER_ID_AES 2  // mbedtls_cipher_id_t
     uint32_t ccm_ctx[264];       // MBEDTLS_CCM_CONTEXT_SIZE_IN_WORDS
@@ -943,6 +1241,110 @@ void test_mbedtls_gcm(uint32_t services_handle)
     fill_print_buf(plain_buf, 40);
     TEST_print(services_handle, "Decrypted data (truncated):\n        %s...\n", s_print_buf);
 
+#ifdef TEST_64K
+  /* Large buffers. Fill plaintext before set_key, then drop the host's
+   * stale context lines so they are not written back over the key. */
+  {
+    uint8_t *pb = (uint8_t *)PLAIN_BUF_ADDR;
+    uint8_t *cb = (uint8_t *)CIPHER_BUF_ADDR;
+    const uint32_t pb_len = DATA_LEN;
+    uint8_t saved_tag[16];
+
+    TEST_print(services_handle,
+               "Large buffers test - %dK at 0x%08X ciphertext at 0x%08X\n",
+               DATA_LEN / 1024, PLAIN_BUF_ADDR, CIPHER_BUF_ADDR);
+
+    for (uint32_t i = 0; i < pb_len; i++)
+    {
+      pb[i] = (uint8_t)i;
+    }
+    memset(cb, 0, pb_len);
+    memcpy(iv_buf, iv, iv_len);
+    memcpy(add_buf, additional, add_len);
+    memset(tag_buf, 0, sizeof(tag_buf));
+    memset(ctx, 0, sizeof(ctx));
+
+    aes_clean_cache((uint32_t)key, sizeof(key));
+    aes_clean_cache((uint32_t)ctx, sizeof(ctx));
+    aes_clean_cache((uint32_t)pb, pb_len);
+    aes_clean_cache((uint32_t)cb, pb_len);
+    aes_clean_cache((uint32_t)iv_buf, iv_len);
+    aes_clean_cache((uint32_t)add_buf, add_len);
+
+    SERVICES_cryptocell_mbedtls_ccm_gcm_set_key(services_handle, &error_code,
+        ctx_addr,
+        MBEDTLS_GCM_KEY, MBEDTLS_CIPHER_ID_AES,
+        (uint32_t)key, key_len);
+    aes_invalidate_cache((uint32_t)ctx, sizeof(ctx));
+
+    SERVICES_cryptocell_mbedtls_ccm_gcm_crypt(services_handle, &error_code,
+        ctx_addr, MBEDTLS_GCM_ENCRYPT_AND_TAG,
+        pb_len,
+        (uint32_t)iv_buf, iv_len, (uint32_t)add_buf, add_len,
+        (uint32_t)pb, (uint32_t)cb,
+        (uint32_t)tag_buf, tag_len);
+    aes_invalidate_cache((uint32_t)cb, pb_len);
+    aes_invalidate_cache((uint32_t)tag_buf, tag_len);
+    aes_invalidate_cache((uint32_t)ctx, sizeof(ctx));
+    TEST_print(services_handle,
+               "** TEST GCM large encrypt                            service_resp=0x%08X\n",
+               error_code);
+
+    fill_print_buf(cb, 40);
+    TEST_print(services_handle, "Encrypted data (truncated):\n        %s...\n", s_print_buf);
+    fill_print_buf(tag_buf, tag_len);
+    TEST_print(services_handle, "Tag:  %s\n", s_print_buf);
+    memcpy(saved_tag, tag_buf, tag_len);
+
+    memset(pb, 0, pb_len);
+    memcpy(iv_buf, iv, iv_len);
+    memcpy(add_buf, additional, add_len);
+    memcpy(tag_buf, saved_tag, tag_len);
+    memset(ctx, 0, sizeof(ctx));
+
+    aes_clean_cache((uint32_t)ctx, sizeof(ctx));
+    aes_clean_cache((uint32_t)pb, pb_len);
+    aes_clean_cache((uint32_t)cb, pb_len);
+    aes_clean_cache((uint32_t)iv_buf, iv_len);
+    aes_clean_cache((uint32_t)add_buf, add_len);
+    aes_clean_cache((uint32_t)tag_buf, tag_len);
+    aes_clean_cache((uint32_t)key, sizeof(key));
+
+    SERVICES_cryptocell_mbedtls_ccm_gcm_set_key(services_handle, &error_code,
+        ctx_addr,
+        MBEDTLS_GCM_KEY, MBEDTLS_CIPHER_ID_AES,
+        (uint32_t)key, key_len);
+    aes_invalidate_cache((uint32_t)ctx, sizeof(ctx));
+
+    SERVICES_cryptocell_mbedtls_ccm_gcm_crypt(services_handle, &error_code,
+        ctx_addr, MBEDTLS_GCM_AUTH_DECRYPT, pb_len,
+        (uint32_t)iv_buf, iv_len, (uint32_t)add_buf, add_len,
+        (uint32_t)cb, (uint32_t)pb,
+        (uint32_t)tag_buf, tag_len);
+    aes_invalidate_cache((uint32_t)pb, pb_len);
+    aes_invalidate_cache((uint32_t)tag_buf, tag_len);
+    TEST_print(services_handle,
+               "** TEST GCM large decrypt                            service_resp=0x%08X\n",
+               error_code);
+
+    fill_print_buf(pb, 40);
+    TEST_print(services_handle, "Decrypted data (truncated):\n        %s...\n", s_print_buf);
+
+    for (uint32_t i = 0; i < pb_len; i++)
+    {
+      if (pb[i] != (uint8_t)i)
+      {
+        TEST_print(services_handle, "GCM large failure at offset %u\n", i);
+        break;
+      }
+      if (i + 1 == pb_len)
+      {
+        TEST_print(services_handle, "GCM large success\n");
+      }
+    }
+  }
+#endif
+
     // Single-part GCM tests
     TEST_print(services_handle, "Single-part GCM:\n");
 
@@ -1030,15 +1432,7 @@ static void test_mbedtls_chachapoly(uint32_t services_handle)
                                0x72, 0x65, 0x2c, 0x20, 0x73, 0x75, 0x6e, 0x73, 0x63, 0x72, 0x65,
                                0x65, 0x6e, 0x20, 0x77, 0x6f, 0x75, 0x6c, 0x64, 0x20, 0x62, 0x65,
                                0x20, 0x69, 0x74, 0x2e};
-    // static const uint8_t expectedDataOut[] = { 0x6e, 0x2e, 0x35, 0x9a, 0x25, 0x68, 0xf9, 0x80,
-    // 0x41, 0xba, 0x07, 0x28, 0xdd, 0x0d, 0x69, 0x81, 0xe9, 0x7e, 0x7a, 0xec, 0x1d, 0x43, 0x60,
-    // 0xc2, 0x0a, 0x27, 0xaf, 0xcc, 0xfd, 0x9f, 0xae, 0x0b, 0xf9, 0x1b, 0x65, 0xc5, 0x52, 0x47,
-    // 0x33, 0xab, 0x8f, 0x59, 0x3d, 0xab, 0xcd, 0x62, 0xb3, 0x57, 0x16, 0x39, 0xd6, 0x24, 0xe6,
-    // 0x51, 0x52, 0xab, 0x8f, 0x53, 0x0c, 0x35, 0x9f, 0x08, 0x61, 0xd8, 0x07, 0xca, 0x0d, 0xbf,
-    // 0x50, 0x0d, 0x6a, 0x61, 0x56, 0xa3, 0x8e, 0x08, 0x8a, 0x22, 0xb6, 0x5e, 0x52, 0xbc, 0x51,
-    // 0x4d, 0x16, 0xcc, 0xf8, 0x06, 0x81, 0x8c, 0xe9, 0x1a, 0xb7, 0x79, 0x37, 0x36, 0x5a, 0xf9,
-    // 0x0b, 0xbf, 0x74, 0xa3, 0x5b, 0xe6, 0xb4, 0x0b, 0x8e, 0xed, 0xf2, 0x78, 0x5e, 0x42, 0x87,
-    // 0x4d };
+  //static const uint8_t expectedDataOut[] = { 0x6e, 0x2e, 0x35, 0x9a, 0x25, 0x68, 0xf9, 0x80, 0x41, 0xba, 0x07, 0x28, 0xdd, 0x0d, 0x69, 0x81, 0xe9, 0x7e, 0x7a, 0xec, 0x1d, 0x43, 0x60, 0xc2, 0x0a, 0x27, 0xaf, 0xcc, 0xfd, 0x9f, 0xae, 0x0b, 0xf9, 0x1b, 0x65, 0xc5, 0x52, 0x47, 0x33, 0xab, 0x8f, 0x59, 0x3d, 0xab, 0xcd, 0x62, 0xb3, 0x57, 0x16, 0x39, 0xd6, 0x24, 0xe6, 0x51, 0x52, 0xab, 0x8f, 0x53, 0x0c, 0x35, 0x9f, 0x08, 0x61, 0xd8, 0x07, 0xca, 0x0d, 0xbf, 0x50, 0x0d, 0x6a, 0x61, 0x56, 0xa3, 0x8e, 0x08, 0x8a, 0x22, 0xb6, 0x5e, 0x52, 0xbc, 0x51, 0x4d, 0x16, 0xcc, 0xf8, 0x06, 0x81, 0x8c, 0xe9, 0x1a, 0xb7, 0x79, 0x37, 0x36, 0x5a, 0xf9, 0x0b, 0xbf, 0x74, 0xa3, 0x5b, 0xe6, 0xb4, 0x0b, 0x8e, 0xed, 0xf2, 0x78, 0x5e, 0x42, 0x87, 0x4d };
     uint32_t chacha_counter = 1;
     uint8_t  chacha_dataOut[114] = {0};
 
@@ -1080,15 +1474,7 @@ static void test_mbedtls_chachapoly(uint32_t services_handle)
         0x07, 0x00, 0x00, 0x00, 0x40, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47
     };
     uint8_t chachapoly_mac[16] = {0};  // MBEDTLS_POLY_MAC_SIZE_BYTES
-    // static const uint8_t pExpectedDataOut[] = { 0xd3, 0x1a, 0x8d, 0x34, 0x64, 0x8e, 0x60, 0xdb,
-    // 0x7b, 0x86, 0xaf, 0xbc, 0x53, 0xef, 0x7e, 0xc2, 0xa4, 0xad, 0xed, 0x51, 0x29, 0x6e, 0x08,
-    // 0xfe, 0xa9, 0xe2, 0xb5, 0xa7, 0x36, 0xee, 0x62, 0xd6, 0x3d, 0xbe, 0xa4, 0x5e, 0x8c, 0xa9,
-    // 0x67, 0x12, 0x82, 0xfa, 0xfb, 0x69, 0xda, 0x92, 0x72, 0x8b, 0x1a, 0x71, 0xde, 0x0a, 0x9e,
-    // 0x06, 0x0b, 0x29, 0x05, 0xd6, 0xa5, 0xb6, 0x7e, 0xcd, 0x3b, 0x36, 0x92, 0xdd, 0xbd, 0x7f,
-    // 0x2d, 0x77, 0x8b, 0x8c, 0x98, 0x03, 0xae, 0xe3, 0x28, 0x09, 0x1b, 0x58, 0xfa, 0xb3, 0x24,
-    // 0xe4, 0xfa, 0xd6, 0x75, 0x94, 0x55, 0x85, 0x80, 0x8b, 0x48, 0x31, 0xd7, 0xbc, 0x3f, 0xf4,
-    // 0xde, 0xf0, 0x8e, 0x4b, 0x7a, 0x9d, 0xe5, 0x76, 0xd2, 0x65, 0x86, 0xce, 0xc6, 0x4b, 0x61,
-    // 0x16 };
+  //static const uint8_t pExpectedDataOut[] = { 0xd3, 0x1a, 0x8d, 0x34, 0x64, 0x8e, 0x60, 0xdb, 0x7b, 0x86, 0xaf, 0xbc, 0x53, 0xef, 0x7e, 0xc2, 0xa4, 0xad, 0xed, 0x51, 0x29, 0x6e, 0x08, 0xfe, 0xa9, 0xe2, 0xb5, 0xa7, 0x36, 0xee, 0x62, 0xd6, 0x3d, 0xbe, 0xa4, 0x5e, 0x8c, 0xa9, 0x67, 0x12, 0x82, 0xfa, 0xfb, 0x69, 0xda, 0x92, 0x72, 0x8b, 0x1a, 0x71, 0xde, 0x0a, 0x9e, 0x06, 0x0b, 0x29, 0x05, 0xd6, 0xa5, 0xb6, 0x7e, 0xcd, 0x3b, 0x36, 0x92, 0xdd, 0xbd, 0x7f, 0x2d, 0x77, 0x8b, 0x8c, 0x98, 0x03, 0xae, 0xe3, 0x28, 0x09, 0x1b, 0x58, 0xfa, 0xb3, 0x24, 0xe4, 0xfa, 0xd6, 0x75, 0x94, 0x55, 0x85, 0x80, 0x8b, 0x48, 0x31, 0xd7, 0xbc, 0x3f, 0xf4, 0xde, 0xf0, 0x8e, 0x4b, 0x7a, 0x9d, 0xe5, 0x76, 0xd2, 0x65, 0x86, 0xce, 0xc6, 0x4b, 0x61, 0x16 };
 
     SERVICES_cryptocell_mbedtls_chachapoly_crypt(services_handle,
                                                  &error_code,
@@ -1115,8 +1501,7 @@ static void test_mbedtls_chachapoly(uint32_t services_handle)
                              0X63, 0X20, 0X46, 0X6f, 0x72, 0x75, 0X6d, 0X20, 0X52, 0X65, 0X73, 0X65,
                              0X61, 0X72, 0X63, 0X68, 0X20, 0X47, 0X72, 0X6f, 0x75, 0x70};
     uint8_t poly_macBuf[16];  // MBEDTLS_POLY_MAC_SIZE_BYTES
-    // uint8_t EXPECTED_MAC[] = {0xa8, 0x06, 0x1d, 0xc1, 0x30, 0x51, 0x36, 0xc6, 0xc2, 0x2b, 0x8b,
-    // 0xaf, 0x0c, 0x01, 0x27, 0xa9};
+  //uint8_t EXPECTED_MAC[] = {0xa8, 0x06, 0x1d, 0xc1, 0x30, 0x51, 0x36, 0xc6, 0xc2, 0x2b, 0x8b, 0xaf, 0x0c, 0x01, 0x27, 0xa9};
 
     SERVICES_cryptocell_mbedtls_poly1305_crypt(services_handle,
                                                &error_code,
@@ -1260,9 +1645,7 @@ static void print_performance(uint32_t services_handle, const char *message, uin
 {
     TEST_print(services_handle,
                "%s: %d (%fs)\n",
-               message,
-               (end - start),
-               ((end - start) / 100000000.0));  // REFCLK is 100MHz
+               message,end - start,(end - start) / 100000000.0);  // REFCLK is 100MHz
 
     TEST_print(services_handle,
                "%s DWT: %fs\n",
@@ -1325,12 +1708,18 @@ void test_crypto(uint32_t services_handle)
 #if PERFORMANCE_TESTS == 1
     test_performance(services_handle);
 #else
+  TEST_print(services_handle, "== STARTING CRYPTO TESTS        ==\n");
     test_mbedtls_aes(services_handle);
+#if defined(BALLETTO_DEVICE)
+  // The remaining crypto functionality is not supported on SPARK
+#else
     test_mbedtls_sha(services_handle);
     test_mbedtls_cmac(services_handle);
     test_mbedtls_ccm(services_handle);
     test_mbedtls_ccm_star(services_handle);
     test_mbedtls_gcm(services_handle);
     test_mbedtls_chachapoly(services_handle);
+#endif
+  TEST_print(services_handle, "== FINISHED CRYPTO TESTS        ==\n");
 #endif
 }
