@@ -509,7 +509,29 @@ static int32_t ARM_SPI_PowerControl(SPI_RESOURCES *SPI, ARM_POWER_STATE state)
             NVIC_SetPriority(SPI->irq, SPI->irq_priority);
             NVIC_EnableIRQ(SPI->irq);
 
-            spi_set_tx_threshold(SPI->regs, SPI->tx_fifo_threshold);
+#if SPI_DMA_ENABLE
+            /*
+             * With DMA, the TX FIFO is refilled by DMA requests, governed by
+             * DMATDLR (programmed below from tx_fifo_threshold), so TXFTLR.TFT
+             * is not used for data movement. TFT is used only at the end of a
+             * master DMA Send(): SPI_DMACallback() unmasks the TX FIFO empty
+             * interrupt and spi_irq_handler() reports completion once
+             * SPI_SR.BUSY clears. A slave DMA Send() does not use it.
+             *
+             * The TX FIFO empty interrupt is level-triggered and stays asserted
+             * while TXFLR <= TFT. With TFT = 0 it asserts only when the FIFO is
+             * empty, so the ISR re-enters only while the last frame is in the
+             * shift register (about one frame time). A higher TFT would make the
+             * ISR re-enter continuously while the FIFO drains, up to
+             * (TFT + 1) frame times.
+             */
+            if (SPI->dma_enable) {
+                spi_set_tx_threshold(SPI->regs, 0U);
+            } else
+#endif
+            {
+                spi_set_tx_threshold(SPI->regs, SPI->tx_fifo_threshold);
+            }
 
             if (SPI->drv_instance != LPSPI_INSTANCE) {
                 spi_set_tx_fifo_start_level(SPI->regs, SPI->tx_fifo_start_level);
@@ -1100,6 +1122,7 @@ static int32_t ARM_SPI_Control(SPI_RESOURCES *SPI, uint32_t control, uint32_t ar
 #if ((SOC_FEAT_LPSPI_HAS_MASTER_SLAVE) && (defined(RTE_LPSPI)))
                 if (!RTE_LPSPI_CONFIG_MASTER_SLAVE) {
                     lpspi_config_slave();
+                    SPI->transfer.is_master = 0;
                 } else {
                     return ARM_DRIVER_ERROR;
                 }
@@ -1516,8 +1539,46 @@ static void SPI_DMACallback(SPI_RESOURCES *SPI, uint32_t event, int8_t peri_num)
         case LPSPI_DMA_TX_PERIPH_REQ:
 #endif
             if (SPI->transfer.mode == SPI_TMOD_TX) {
-                SPI->status.busy = 0;
-                SPI->cb_event(ARM_SPI_EVENT_TRANSFER_COMPLETE);
+                if (SPI->transfer.is_master) {
+                    /*
+                     * TX DMA completion only means the last frame was written
+                     * to the TX FIFO. Up to SPI_TX_FIFO_DEPTH frames can still
+                     * be in the FIFO, plus one in the shift register. Reporting
+                     * TRANSFER_COMPLETE here lets the application deassert a
+                     * software (GPIO) chip select, or start a new transfer,
+                     * while data is still being clocked out.
+                     *
+                     * Hand off to the SPI interrupt instead: mark all frames as
+                     * queued and unmask TX FIFO empty. The TX threshold is 0 for
+                     * DMA instances (see ARM_SPI_PowerControl), so the interrupt
+                     * asserts once the FIFO is empty and keeps re-entering while
+                     * the last frame is in the shift register. spi_irq_handler()
+                     * then masks TX FIFO empty and sets
+                     * SPI_TRANSFER_STATUS_COMPLETE once SPI_SR.BUSY clears, and
+                     * SPI_IRQ_Handler() clears busy and signals
+                     * ARM_SPI_EVENT_TRANSFER_COMPLETE.
+                     *
+                     * As master we drive SCLK, so this re-entry is bounded to
+                     * about one frame time.
+                     */
+                    SPI->transfer.tx_current_cnt = SPI->transfer.tx_total_cnt;
+                    SPI->regs->SPI_IMR          |= SPI_IMR_TX_FIFO_EMPTY_INTERRUPT_MASK;
+                } else {
+                    /*
+                     * Slave: the external master paces the shift register. If
+                     * the master pauses SCLK, or never clocks the last frame,
+                     * waiting for SPI_SR.BUSY from the TX FIFO empty interrupt
+                     * would re-enter the ISR without bound. That starves thread
+                     * mode and equal or lower priority interrupts, and makes
+                     * ARM_SPI_ABORT_TRANSFER unreachable from thread mode.
+                     *
+                     * Report completion on DMA done instead. All frames are
+                     * queued in the TX FIFO, but the master may not have
+                     * clocked them out yet.
+                     */
+                    SPI->status.busy = 0;
+                    SPI->cb_event(ARM_SPI_EVENT_TRANSFER_COMPLETE);
+                }
             }
             break;
 #if (RTE_SPI0)
