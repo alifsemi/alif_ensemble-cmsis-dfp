@@ -27,7 +27,7 @@
 #error "I3C is not enabled in the RTE_Device.h"
 #endif
 
-#define ARM_I3C_DRV_VERSION ARM_DRIVER_VERSION_MAJOR_MINOR(9, 2) /* driver version */
+#define ARM_I3C_DRV_VERSION ARM_DRIVER_VERSION_MAJOR_MINOR(9, 3) /* driver version */
 
 #if I3C_DMA_ENABLE
 /* DMA helper macros */
@@ -1282,7 +1282,7 @@ static void I3Cx_DiscRunBlocking(I3C_RESOURCES *i3c)
             I3Cx_DiscOnGetDone(i3c);
         } else {
             I3Cx_DiscOnError(i3c);
-            /* A short GET can leave its byte in the RX FIFO. */
+            /* Flush on the error. RESUME is written only after HALT is visible. */
             i3c_flush_rx_fifo(i3c->regs);
             i3c_clear_xfer_error(i3c->regs);
             i3c_resume(i3c->regs);
@@ -1524,7 +1524,8 @@ static int I3Cx_MasterSendCommand(I3C_RESOURCES *i3c, ARM_I3C_CMD *ccc)
             i3c->status.rx_busy       = 0U;
 
             if (!(i3c->xfer.status & I3C_XFER_STATUS_DONE)) {
-                /* Resume the device if error occurs */
+                /* Flush on the error. RESUME is written only after HALT is visible. */
+                i3c_flush_rx_fifo(i3c->regs);
                 i3c_resume(i3c->regs);
                 return ARM_DRIVER_ERROR;
             }
@@ -1567,7 +1568,8 @@ static int I3Cx_MasterSendCommand(I3C_RESOURCES *i3c, ARM_I3C_CMD *ccc)
                 i3c_send_xfer_cmd_blocking(i3c->regs, &i3c->xfer);
                 i3c->status.tx_busy       = 0U;
                 if (i3c->xfer.status != I3C_XFER_STATUS_DONE) {
-                    /* Resume the device if error occurs */
+                    /* Flush on the error. RESUME is written only after HALT is visible. */
+                    i3c_flush_tx_fifo(i3c->regs);
                     i3c_resume(i3c->regs);
                     return ARM_DRIVER_ERROR;
                 } else {
@@ -1673,7 +1675,8 @@ static int I3Cx_MasterTransmit(I3C_RESOURCES *i3c, uint8_t addr, const uint8_t *
         i3c->status.tx_busy  = 0U;
 
         if (!(i3c->xfer.status & I3C_XFER_STATUS_MST_TX_DONE)) {
-            /* Resume the device if error occurs */
+            /* Flush on the error. RESUME is written only after HALT is visible. */
+            i3c_flush_tx_fifo(i3c->regs);
             i3c_resume(i3c->regs);
             return ARM_DRIVER_ERROR;
         }
@@ -1778,7 +1781,8 @@ static int I3Cx_MasterReceive(I3C_RESOURCES *i3c, uint8_t addr, uint8_t *data, u
         i3c->status.rx_busy  = 0U;
 
         if (!(i3c->xfer.status & I3C_XFER_STATUS_MST_RX_DONE)) {
-            /* Resume the device if error occurs */
+            /* Flush on the error. RESUME is written only after HALT is visible. */
+            i3c_flush_rx_fifo(i3c->regs);
             i3c_resume(i3c->regs);
             return ARM_DRIVER_ERROR;
         }
@@ -1870,7 +1874,8 @@ static int I3Cx_SlaveTransmit(I3C_RESOURCES *i3c, const uint8_t *data, uint16_t 
         i3c->status.tx_busy  = 0U;
 
         if (!(i3c->xfer.status & I3C_XFER_STATUS_SLV_TX_DONE)) {
-            /* Resume the device if error occurs */
+            /* Flush on the error. RESUME is written only after HALT is visible. */
+            i3c_flush_tx_fifo(i3c->regs);
             i3c_resume(i3c->regs);
             return ARM_DRIVER_ERROR;
         }
@@ -1962,7 +1967,8 @@ static int I3Cx_SlaveReceive(I3C_RESOURCES *i3c, uint8_t *data, uint16_t len)
         i3c->status.rx_busy  = 0U;
 
         if (!(i3c->xfer.status & I3C_XFER_STATUS_SLV_RX_DONE)) {
-            /* Resume the device if error occurs */
+            /* Flush on the error. RESUME is written only after HALT is visible. */
+            i3c_flush_rx_fifo(i3c->regs);
             i3c_resume(i3c->regs);
             return ARM_DRIVER_ERROR;
         }
@@ -2148,6 +2154,8 @@ static int I3Cx_MasterAssignDA(I3C_RESOURCES *i3c, ARM_I3C_CMD *addr_cmd)
             /* Error during address assignment,
              * so remove slave from Device address table */
             I3C_DetachSlaves(i3c, i3c->xfer.rx_len, i3c->xfer.xfer_cmd.cmd_id);
+            /* Flush on the error. RESUME is written only after HALT is visible. */
+            i3c_flush_all_buffers(i3c->regs);
             i3c_resume(i3c->regs);
             /* Assigned targets still need GETBCR/GETMXDS. */
             I3Cx_DiscRunBlocking(i3c);
@@ -2827,6 +2835,7 @@ static void I3Cx_DMACallback(uint32_t event, int8_t peri_num, I3C_RESOURCES *i3c
             i3c_flush_tx_fifo(i3c->regs);
         }
         if (drop_tx || drop_rx) {
+            /* RESUME is written only after HALT is visible. */
             i3c_resume(i3c->regs);
             i3c_clear_xfer_error(i3c->regs);
             i3c->xfer.status = I3C_XFER_STATUS_NONE;
@@ -3070,8 +3079,8 @@ static void I3Cx_HandleError(I3C_RESOURCES *i3c, i3c_xfer_t *xfer, uint32_t *eve
         if (err_rx) {
             i3c->status.rx_busy = 0U;
         }
+        /* Flush on the error. RESUME is written only after HALT is visible. */
         i3c_flush_all_buffers(i3c->regs);
-        /* Resumes i3c controller, clears error status and resumes */
         i3c_resume(i3c->regs);
         i3c_clear_xfer_error(i3c->regs);
 
@@ -3098,7 +3107,6 @@ static void I3Cx_HandleError(I3C_RESOURCES *i3c, i3c_xfer_t *xfer, uint32_t *eve
             /* DMA stop has returned. Clear both busy flags. */
             i3c->status.rx_busy = 0U;
             i3c->status.tx_busy = 0U;
-            /* Flush all buffers when both directions are affected */
             i3c_flush_all_buffers(i3c->regs);
         } else {
             if (err_tx) {
@@ -3124,7 +3132,7 @@ static void I3Cx_HandleError(I3C_RESOURCES *i3c, i3c_xfer_t *xfer, uint32_t *eve
             }
         }
 
-        /* Resumes i3c controller, clears error status and resumes */
+        /* RESUME is written only after HALT is visible. */
         i3c_resume(i3c->regs);
         i3c_clear_xfer_error(i3c->regs);
 
