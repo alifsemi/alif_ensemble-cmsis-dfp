@@ -531,8 +531,7 @@ typedef struct _i3c_xfer_t {
     volatile I3C_XFER_STATUS status;     /* transfer status                            */
     volatile uint8_t         error;      /* error if any for this transfer             */
     volatile uint8_t         addr_len;   /* Dual usage: Address of slave or length     */
-    volatile uint8_t         slv_rx_resp_pending; /* set by DMA cb after slave-RX success */
-    volatile uint16_t        slv_rx_done_len; /* armed len of the xfer DMA already completed */
+    volatile uint8_t         slv_rx_resp_pending; /* DMA slave RX done, response not yet taken */
 } i3c_xfer_t;
 
 /**

@@ -27,7 +27,7 @@
 #error "I3C is not enabled in the RTE_Device.h"
 #endif
 
-#define ARM_I3C_DRV_VERSION ARM_DRIVER_VERSION_MAJOR_MINOR(9, 4) /* driver version */
+#define ARM_I3C_DRV_VERSION ARM_DRIVER_VERSION_MAJOR_MINOR(9, 5) /* driver version */
 
 #if I3C_DMA_ENABLE
 /* DMA helper macros */
@@ -2005,11 +2005,12 @@ static int I3Cx_SlaveReceive(I3C_RESOURCES *i3c, uint8_t *data, uint16_t len)
         return ARM_DRIVER_ERROR_BUSY;
     }
 
-    i3c->status.rx_busy         = 1;
-    i3c->xfer.error             = 0U;
-    i3c->xfer.rx_len            = len;
-    i3c->xfer.rx_buf            = data;
-    i3c->xfer.xfer_cmd.cmd_type = I3C_XFER_TYPE_RX_DATA;
+    i3c->status.rx_busy           = 1;
+    i3c->xfer.error               = 0U;
+    i3c->xfer.rx_len              = len;
+    i3c->xfer.rx_buf              = data;
+    i3c->xfer.xfer_cmd.cmd_type   = I3C_XFER_TYPE_RX_DATA;
+    i3c->xfer.slv_rx_resp_pending = 0U;
 
 #if (I3C_DMA_ENABLE)
     if (i3c->dma_enable) {
@@ -2855,24 +2856,23 @@ static void I3Cx_DMACallback(uint32_t event, int8_t peri_num, I3C_RESOURCES *i3c
                         NVIC_EnableIRQ(i3c->irq);
                     }
                 } else {
-                    /* Slave RX two-signal, same idea as master RX.
-                     * RESP first: SLV_RX_DONE is still set (HandleSuccess
-                     * suppressed *event, so IRQHandler did not clear
-                     * status). That RESP is already consumed — do not
-                     * mark pending or the next arm's RESP is dropped.
-                     * DMA first: trailing SLV_RX_TID is still outstanding.
+                    /* Response first: DATA_LENGTH is already in rx_cur_cnt.
+                     * Deliver now. DMA first: leave the transfer open. The
+                     * response stores DATA_LENGTH and delivers, so
+                     * GetRxCount is the byte count from the response rather
+                     * than the armed length.
                      */
                     if (i3c->xfer.status & I3C_XFER_STATUS_SLV_RX_DONE) {
-                        i3c->xfer.slv_rx_resp_pending = 0;
+                        i3c->xfer.slv_rx_resp_pending = 0U;
+                        i3c->xfer.status    = I3C_XFER_STATUS_NONE;
+                        i3c->status.rx_busy = 0U;
+                        i3c->xfer.rx_len    = 0U;
+                        NVIC_EnableIRQ(i3c->irq);
+                        i3c->cb_event(ARM_I3C_EVENT_TRANSFER_DONE | ARM_I3C_EVENT_RX_DONE);
                     } else {
-                        i3c->xfer.slv_rx_done_len     = i3c->xfer.rx_len;
-                        i3c->xfer.slv_rx_resp_pending = 1;
+                        i3c->xfer.slv_rx_resp_pending = 1U;
+                        NVIC_EnableIRQ(i3c->irq);
                     }
-                    i3c->xfer.status    = I3C_XFER_STATUS_NONE;
-                    i3c->status.rx_busy = 0;
-                    i3c->xfer.rx_len    = 0U;
-                    NVIC_EnableIRQ(i3c->irq);
-                    i3c->cb_event(ARM_I3C_EVENT_TRANSFER_DONE | ARM_I3C_EVENT_RX_DONE);
                 }
             } else {
                 NVIC_EnableIRQ(i3c->irq);
@@ -2890,6 +2890,7 @@ static void I3Cx_DMACallback(uint32_t event, int8_t peri_num, I3C_RESOURCES *i3c
         if (drop_rx) {
             I3C_DMA_LatchRxCount(i3c);
             i3c->status.rx_busy = 0U;
+            i3c->xfer.slv_rx_resp_pending = 0U;
             i3c_flush_rx_fifo(i3c->regs);
         }
         if (drop_tx) {
@@ -2969,10 +2970,11 @@ static void I3Cx_HandleSuccess(I3C_RESOURCES *i3c, i3c_xfer_t *xfer, uint32_t *e
              *   COMPLETE (DMA_RX_DONE) both fire; whichever runs second
              *   delivers the callback. The first DMA-RX block above has
              *   already cleared *event; restore it when this path delivers.
-             * Slave RX: DMA cb is authoritative on full-length. STOP-short /
-             *   abort never completes DMA (WFP-hung); SLV_RX_DONE is the
-             *   only signal. Compare pre-clear snapshots: short → stop DMA
-             *   and deliver; else trailing RESP after DMA cb → suppress.
+             * Slave RX: a short-by-a-word frame never completes DMA, so
+             *   SLV_RX_DONE delivers it. A frame that fills the armed word
+             *   count completes DMA. Response first: this path suppresses
+             *   and the DMA callback delivers. DMA first: the callback
+             *   waits, and this path delivers with DATA_LENGTH in rx_cur_cnt.
              */
             if (xfer->status & I3C_XFER_STATUS_MST_RX_DONE) {
                 uint32_t primask = __get_PRIMASK();
@@ -3001,11 +3003,17 @@ static void I3Cx_HandleSuccess(I3C_RESOURCES *i3c, i3c_xfer_t *xfer, uint32_t *e
                     I3C_DMA_SlaveRxShortStop(i3c, rx_cur_snap);
                     i3c->xfer.rx_len    = 0U;
                     *event = ARM_I3C_EVENT_TRANSFER_DONE | ARM_I3C_EVENT_RX_DONE;
+                } else if (xfer->slv_rx_resp_pending) {
+                    /* DMA callback already stored the frame and waited.
+                     * rx_cur_cnt is DATA_LENGTH. Deliver from here.
+                     */
+                    xfer->slv_rx_resp_pending = 0U;
+                    i3c->status.rx_busy = 0U;
+                    i3c->xfer.rx_len    = 0U;
+                    *event = ARM_I3C_EVENT_TRANSFER_DONE | ARM_I3C_EVENT_RX_DONE;
                 } else {
-                    /* Full-length RESP: DMA still running (RESP first) or
-                     * DMA cb already delivered (trailing). Suppress. Leave
-                     * SLV_RX_DONE set so a later DMA cb does not mark
-                     * slv_rx_resp_pending for a RESP that is already gone.
+                    /* Response first. The DMA callback delivers. Leave
+                     * SLV_RX_DONE set so that callback does not wait again.
                      */
                     *event = 0;
                 }
@@ -3131,6 +3139,7 @@ static void I3Cx_HandleError(I3C_RESOURCES *i3c, i3c_xfer_t *xfer, uint32_t *eve
 
     if (!i3c->state.is_master) {
     /* Handle slave errors */
+        i3c->xfer.slv_rx_resp_pending = 0U;
 #if I3C_DMA_ENABLE
         if (i3c->dma_enable) {
             I3C_DMA_Stop(&i3c->dma_cfg->dma_tx);
