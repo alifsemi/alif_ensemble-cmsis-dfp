@@ -27,7 +27,7 @@
 #error "I3C is not enabled in the RTE_Device.h"
 #endif
 
-#define ARM_I3C_DRV_VERSION ARM_DRIVER_VERSION_MAJOR_MINOR(9, 3) /* driver version */
+#define ARM_I3C_DRV_VERSION ARM_DRIVER_VERSION_MAJOR_MINOR(9, 4) /* driver version */
 
 #if I3C_DMA_ENABLE
 /* DMA helper macros */
@@ -52,6 +52,11 @@
 
 static const uint8_t i3c_dma_zero[4] __ALIGNED(4) = {0};
 #endif
+
+/* One loop is one channel-status read. The DMA only has to store words
+ * already in the RX FIFO, so this bounds the wait at roughly 100-200 us.
+ */
+#define I3C_SLV_RX_TAIL_WAIT_LOOPS 1000U
 
 /* Driver Version */
 static const ARM_DRIVER_VERSION DriverVersion        = {ARM_I3C_API_VERSION, ARM_I3C_DRV_VERSION};
@@ -232,6 +237,63 @@ static void I3C_DMA_LatchRxCount(I3C_RESOURCES *i3c)
     handle  = (DMA_Handle_Type *)&i3c->dma_cfg->dma_rx.dma_handle;
     (void) dma_drv->GetStatus(handle, &dma_count);
     i3c->xfer.rx_cur_cnt = (uint16_t)dma_count;
+}
+
+/**
+ * \fn          static void I3C_DMA_SlaveRxShortStop(I3C_RESOURCES *i3c,
+ *                                                   uint16_t data_len)
+ * \brief       Stop a STOP-short slave RX DMA without losing the frame tail.
+ *              SLV_RX_TID is posted on STOP, in the same moment the last word
+ *              lands in the RX FIFO. Wait until the DMA has stored that word,
+ *              then stop the channel. If it is still short, copy this frame's
+ *              remaining FIFO words by CPU. Words past the frame stay in the
+ *              FIFO for the next receive.
+ * \param[in]   i3c      : Pointer to i3c resources structure
+ * \param[in]   data_len : Response DATA_LENGTH of the write, in bytes
+ * \return      none
+ */
+static void I3C_DMA_SlaveRxShortStop(I3C_RESOURCES *i3c, uint16_t data_len)
+{
+    ARM_DRIVER_DMA  *dma_drv = i3c->dma_cfg->dma_rx.dma_drv;
+    DMA_Handle_Type *handle  = (DMA_Handle_Type *)&i3c->dma_cfg->dma_rx.dma_handle;
+    uint8_t         *dst     = i3c->xfer.rx_buf;
+    uint32_t         need    = ((uint32_t)data_len + 3U) & ~3U;
+    uint32_t         stored  = 0U;
+    uint32_t         loops   = I3C_SLV_RX_TAIL_WAIT_LOOPS;
+    bool             valid   = (data_len != 0U);
+
+    while (valid && (loops != 0U)) {
+        if (dma_drv->GetStatus(handle, &stored) != ARM_DRIVER_OK) {
+            valid = false;
+            break;
+        }
+        if (stored >= need) {
+            break;
+        }
+        loops--;
+    }
+
+    /* The channel is stopped when this returns. */
+    I3C_DMA_Stop(&i3c->dma_cfg->dma_rx);
+
+    if (!valid || (stored >= need) || (dst == NULL)) {
+        return;
+    }
+
+    /* Destination progress advances one byte at a time. Copy from the
+     * last complete word still sitting in the FIFO.
+     */
+    stored &= ~3U;
+    while ((stored < need) && (i3c_get_avail_rx_buf_len(i3c->regs) != 0U)) {
+        uint32_t word = i3c_read_rx_data(i3c->regs);
+        uint32_t n    = (uint32_t)data_len - stored;
+
+        if (n > 4U) {
+            n = 4U;
+        }
+        memcpy(&dst[stored], &word, n);
+        stored += 4U;
+    }
 }
 
 /**
@@ -1946,16 +2008,16 @@ static int I3Cx_SlaveReceive(I3C_RESOURCES *i3c, uint8_t *data, uint16_t len)
     i3c->status.rx_busy         = 1;
     i3c->xfer.error             = 0U;
     i3c->xfer.rx_len            = len;
+    i3c->xfer.rx_buf            = data;
     i3c->xfer.xfer_cmd.cmd_type = I3C_XFER_TYPE_RX_DATA;
 
 #if (I3C_DMA_ENABLE)
     if (i3c->dma_enable) {
-        i3c->xfer.rx_buf     = NULL;
+        /* Armed length: a slave RX threshold reads no further FIFO bytes. */
         i3c->xfer.rx_cur_cnt = len;
     } else
 #endif
     {
-        i3c->xfer.rx_buf     = data;
         i3c->xfer.rx_cur_cnt = 0U;
     }
 
@@ -2927,13 +2989,16 @@ static void I3Cx_HandleSuccess(I3C_RESOURCES *i3c, i3c_xfer_t *xfer, uint32_t *e
                     __set_PRIMASK(primask);
                 }
             } else if (xfer->status & I3C_XFER_STATUS_SLV_RX_DONE) {
-                if (rx_cur_snap < rx_len_snap) {
-                    /* STOP-short / abort: DMA cb will never fire.
-                     * Drop rx_busy before Kill so a sync DMA ABORT cb
-                     * does not promote this success into TRANSFER_ERROR.
+
+                uint32_t rx_word_len = ((uint32_t)rx_cur_snap + 3U) & ~3U;
+
+                if (rx_word_len < rx_len_snap) {
+                    /* STOP-short: the DMA program is still waiting for another
+                     * word. Drop rx_busy before the stop so a sync DMA ABORT
+                     * callback does not turn this success into TRANSFER_ERROR.
                      */
                     i3c->status.rx_busy = 0U;
-                    I3C_DMA_Stop(&i3c->dma_cfg->dma_rx);
+                    I3C_DMA_SlaveRxShortStop(i3c, rx_cur_snap);
                     i3c->xfer.rx_len    = 0U;
                     *event = ARM_I3C_EVENT_TRANSFER_DONE | ARM_I3C_EVENT_RX_DONE;
                 } else {

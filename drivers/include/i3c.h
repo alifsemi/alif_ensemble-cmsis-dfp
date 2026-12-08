@@ -848,6 +848,17 @@ static inline void *i3c_get_dma_rx_addr(I3C_Type *i3c)
 }
 
 /**
+  \fn          static inline uint32_t i3c_read_rx_data(I3C_Type *i3c)
+  \brief       Read one word from the RX FIFO
+  \param[in]   i3c   Pointer to i3c register map
+  \return      RX data word
+*/
+static inline uint32_t i3c_read_rx_data(I3C_Type *i3c)
+{
+    return i3c->I3C_RX_DATA_PORT;
+}
+
+/**
   \fn          uint8_t i3c_get_tx_empty_buf_thld(I3C_Type *i3c)
   \brief       Get TX empty buffer thresold value
   \param[in]   i3c   Pointer to i3c register map
