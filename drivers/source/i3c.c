@@ -63,13 +63,13 @@ static void i3c_read_rx_fifo(I3C_Type *i3c, uint8_t *bytes, uint32_t nbytes)
     /* FIXME Add check for MAX RX FIFO Length */
     for (i = 0; i < len_in_words; i++) {
         /* FIXME Fix Memory Alignment issue */
-        *((uint32_t *) bytes)  = i3c->I3C_RX_DATA_PORT;
+        *((uint32_t *) bytes)  = i3c_read_rx_data(i3c);
         bytes                 += 4;
     }
 
     /* read the last word and copy the actual remaining data */
     if (nbytes & 3) {
-        tmp = i3c->I3C_RX_DATA_PORT;
+        tmp = i3c_read_rx_data(i3c);
         memcpy(bytes, &tmp, nbytes & 3);
     }
 }
