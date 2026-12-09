@@ -297,7 +297,8 @@ int board_cdc200_pins_config(void)
     ret = pinconf_set(PORT_(BOARD_CDC_D15_GPIO_PORT),
                       BOARD_CDC_D15_GPIO_PIN,
                       BOARD_CDC_D15_ALTERNATE_FUNCTION,
-                      PADCTRL_READ_ENABLE);
+                      PADCTRL_READ_ENABLE | PADCTRL_SLEW_RATE_FAST |
+                      PADCTRL_OUTPUT_DRIVE_STRENGTH_8MA);
     if (ret) {
         printf("ERROR: Failed to configure PINMUX for CDC_D15 \n");
         return ret;
