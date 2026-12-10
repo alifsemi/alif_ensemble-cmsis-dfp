@@ -2917,12 +2917,17 @@
       <require Dvendor="Alif Semiconductor:165"/>
       <accept Pname="M55_HE" Dname="AE1C1F*"/>
     </condition>
-
+    <condition id="e1c-devkit">
+     <description>Alif Semiconductor DevKit E1C device</description>
+     <require Dvendor="Alif Semiconductor:165"/>
+     <accept Pname="M55_HE" Dname="AE1C1F*"/>
+     <require Cclass="BSP" Cgroup="DevKit Config" Cvariant="DevKit-e1c"/>
+    </condition>
     <condition id="e1c-startkit">
       <description>Alif Semiconductor StartKit E1C device</description>
       <require Dvendor="Alif Semiconductor:165"/>
-      <require Cclass="BSP" Cgroup="StartKit Config"  Cvariant="StartKit-e1c"/>
       <accept Pname="M55_HE" Dname="AE1C1F*"/>
+      <require Cclass="BSP" Cgroup="StartKit Config"  Cvariant="StartKit-e1c"/>
     </condition>
 
     <condition id="E8">
@@ -4796,7 +4801,7 @@
         <file category="header" name="libs/retarget_io/include/retarget_init.h"/>
         <file category="header" name="libs/retarget_io/config/e8/retarget_config.h" version="2.1.0"  attr="config" condition="E8"/>
         <file category="header" name="libs/retarget_io/config/e7/retarget_config.h" version="2.1.0"  attr="config" condition="E7"/>
-        <file category="header" name="libs/retarget_io/config/e1c/retarget_config.h" version="2.1.1"  attr="config" condition="E1C"/>
+        <file category="header" name="libs/retarget_io/config/e1c/retarget_config.h" version="2.1.1"  attr="config" condition="e1c-devkit"/>
         <file category="header" name="libs/retarget_io/config/startkit-e1c/retarget_config.h" version="2.1.0" attr="config" condition="e1c-startkit"/>
         <file category="source" name="libs/retarget_io/source/stdin_USART.c"/>
       </files>
@@ -4807,7 +4812,7 @@
         <file category="header" name="libs/retarget_io/include/retarget_init.h"/>
         <file category="header" name="libs/retarget_io/config/e8/retarget_config.h" version="2.1.0"  attr="config" condition="E8"/>
         <file category="header" name="libs/retarget_io/config/e7/retarget_config.h" version="2.1.0"  attr="config" condition="E7"/>
-        <file category="header" name="libs/retarget_io/config/e1c/retarget_config.h" version="2.1.0"  attr="config" condition="E1C"/>
+        <file category="header" name="libs/retarget_io/config/e1c/retarget_config.h" version="2.1.0"  attr="config" condition="e1c-devkit"/>
         <file category="header" name="libs/retarget_io/config/startkit-e1c/retarget_config.h" version="2.1.0" attr="config" condition="e1c-startkit"/>
         <file category="source" name="libs/retarget_io/source/stdout_USART.c"/>
       </files>
@@ -4818,7 +4823,7 @@
         <file category="header" name="libs/retarget_io/include/retarget_init.h"/>
         <file category="header" name="libs/retarget_io/config/e8/retarget_config.h" version="2.1.0"  attr="config" condition="E8"/>
         <file category="header" name="libs/retarget_io/config/e7/retarget_config.h" version="2.1.0"  attr="config" condition="E7"/>
-        <file category="header" name="libs/retarget_io/config/e1c/retarget_config.h" version="2.1.0" attr="config" condition="E1C"/>
+        <file category="header" name="libs/retarget_io/config/e1c/retarget_config.h" version="2.1.0" attr="config" condition="e1c-devkit"/>
         <file category="header" name="libs/retarget_io/config/startkit-e1c/retarget_config.h" version="2.1.0" attr="config" condition="e1c-startkit"/>
         <file category="source" name="libs/retarget_io/source/stderr_USART.c"/>
       </files>
