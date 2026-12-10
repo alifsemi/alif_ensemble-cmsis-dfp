@@ -3463,28 +3463,28 @@
         <!-- AE512F80F55D5 specific files -->
         <file category="include" name="Device/soc/AE512F80F55D5/include/" condition="SoC AE512F80F55D5"/>
         <file category="header" name="Device/soc/AE512F80F55D5/config/app_mem_regions.h" version="2.1.0"  attr="config" condition="SoC AE512F80F55D5"/>
-        <file category="header" name="Device/soc/AE512F80F55D5/rte/RTE_Device.h"         version="2.5.2"  attr="config" condition="SoC AE512F80F55D5"/>
+        <file category="header" name="Device/soc/AE512F80F55D5/rte/RTE_Device.h"         version="2.5.3"  attr="config" condition="SoC AE512F80F55D5"/>
         <file category="include" name="Device/soc/AE512F80F55D5/include/rtss_hp/" condition="SoC AE512F80F55D5 M55_HP"/>
         <file category="include" name="Device/soc/AE512F80F55D5/include/rtss_he/" condition="SoC AE512F80F55D5 M55_HE"/>
 
         <!-- AE512F80F5582 specific files -->
         <file category="include" name="Device/soc/AE512F80F5582/include/" condition="SoC AE512F80F5582"/>
         <file category="header" name="Device/soc/AE512F80F5582/config/app_mem_regions.h" version="2.1.0"  attr="config" condition="SoC AE512F80F5582"/>
-        <file category="header" name="Device/soc/AE512F80F5582/rte/RTE_Device.h"         version="2.5.2"  attr="config" condition="SoC AE512F80F5582"/>
+        <file category="header" name="Device/soc/AE512F80F5582/rte/RTE_Device.h"         version="2.5.3"  attr="config" condition="SoC AE512F80F5582"/>
         <file category="include" name="Device/soc/AE512F80F5582/include/rtss_hp/" condition="SoC AE512F80F5582 M55_HP"/>
         <file category="include" name="Device/soc/AE512F80F5582/include/rtss_he/" condition="SoC AE512F80F5582 M55_HE"/>
 
         <!-- AE302F80F55D5 specific files -->
         <file category="include" name="Device/soc/AE302F80F55D5/include/" condition="SoC AE302F80F55D5"/>
         <file category="header" name="Device/soc/AE302F80F55D5/config/app_mem_regions.h" version="2.1.0"  attr="config" condition="SoC AE302F80F55D5"/>
-        <file category="header" name="Device/soc/AE302F80F55D5/rte/RTE_Device.h"         version="2.5.2"  attr="config" condition="SoC AE302F80F55D5"/>
+        <file category="header" name="Device/soc/AE302F80F55D5/rte/RTE_Device.h"         version="2.5.3"  attr="config" condition="SoC AE302F80F55D5"/>
         <file category="include" name="Device/soc/AE302F80F55D5/include/rtss_hp/" condition="SoC AE302F80F55D5 M55_HP"/>
         <file category="include" name="Device/soc/AE302F80F55D5/include/rtss_he/" condition="SoC AE302F80F55D5 M55_HE"/>
 
         <!-- AE302F80F5582 specific files -->
         <file category="include" name="Device/soc/AE302F80F5582/include/" condition="SoC AE302F80F5582"/>
         <file category="header" name="Device/soc/AE302F80F5582/config/app_mem_regions.h" version="2.1.0"  attr="config" condition="SoC AE302F80F5582"/>
-        <file category="header" name="Device/soc/AE302F80F5582/rte/RTE_Device.h"         version="2.5.2"  attr="config" condition="SoC AE302F80F5582"/>
+        <file category="header" name="Device/soc/AE302F80F5582/rte/RTE_Device.h"         version="2.5.3"  attr="config" condition="SoC AE302F80F5582"/>
         <file category="include" name="Device/soc/AE302F80F5582/include/rtss_hp/" condition="SoC AE302F80F5582 M55_HP"/>
         <file category="include" name="Device/soc/AE302F80F5582/include/rtss_he/" condition="SoC AE302F80F5582 M55_HE"/>
 
