@@ -813,7 +813,7 @@
         <memory name="MRAM" start="0x80000000" size="0x00580000" access="rx" default="1"/>
         <!-- On-Chip RAM Regions 9.75MB -->
         <memory name="SRAM0" start="0x02000000" size="0x00400000" access="rwx" default="1"/>
-        <memory name="SRAM1" start="0x08000000" size="0x00400000" access="rwx" default="1"/>
+        <memory name="SRAM1" start="0x02400000" size="0x00400000" access="rwx" default="1"/>
         <memory name="SRAM2" start="0x50000000" size="0x00040000" access="rwx" default="1"/>
         <memory name="SRAM3" start="0x50800000" size="0x00100000" access="rwx" default="1"/>
         <memory name="SRAM4" start="0x58000000" size="0x00040000" access="rwx" default="1"/>
@@ -934,7 +934,7 @@
         <memory name="MRAM" start="0x80000000" size="0x00580000" access="rx" default="1"/>
         <!-- On-Chip RAM Regions 9.75MB -->
         <memory name="SRAM0" start="0x02000000" size="0x00400000" access="rwx" default="1"/>
-        <memory name="SRAM1" start="0x08000000" size="0x00400000" access="rwx" default="1"/>
+        <memory name="SRAM1" start="0x02400000" size="0x00400000" access="rwx" default="1"/>
         <memory name="SRAM2" start="0x50000000" size="0x00040000" access="rwx" default="1"/>
         <memory name="SRAM3" start="0x50800000" size="0x00100000" access="rwx" default="1"/>
         <memory name="SRAM4" start="0x58000000" size="0x00040000" access="rwx" default="1"/>
@@ -1055,7 +1055,7 @@
         <memory name="MRAM" start="0x80000000" size="0x00580000" access="rx" default="1"/>
         <!-- On-Chip RAM Regions 9.75MB -->
         <memory name="SRAM0" start="0x02000000" size="0x00400000" access="rwx" default="1"/>
-        <memory name="SRAM1" start="0x08000000" size="0x00400000" access="rwx" default="1"/>
+        <memory name="SRAM1" start="0x02400000" size="0x00400000" access="rwx" default="1"/>
         <memory name="SRAM2" start="0x50000000" size="0x00040000" access="rwx" default="1"/>
         <memory name="SRAM3" start="0x50800000" size="0x00100000" access="rwx" default="1"/>
         <memory name="SRAM4" start="0x58000000" size="0x00040000" access="rwx" default="1"/>

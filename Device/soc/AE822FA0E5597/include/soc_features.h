@@ -53,7 +53,7 @@
 #define SOC_FEAT_BULK_SRAM0_BASE                   (0x02000000)
 
 #define SOC_FEAT_BULK_SRAM1_SIZE                   (0x00400000)
-#define SOC_FEAT_BULK_SRAM1_BASE                   (0x08000000)
+#define SOC_FEAT_BULK_SRAM1_BASE                   (0x02400000)
 
 #define SOC_FEAT_HP_ITCM_SIZE                      (0x00040000)
 #define SOC_FEAT_HP_ITCM_BASE                      (0x50000000)
