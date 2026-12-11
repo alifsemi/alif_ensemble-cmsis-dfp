@@ -18,7 +18,7 @@
  ******************************************************************************/
 /* System Includes */
 #include "RTE_Device.h"
-#include "board_config.h"
+#include "board_defs.h"
 #include "RTE_Components.h"
 #include CMSIS_device_header
 #include "Camera_Sensor.h"

@@ -29,7 +29,7 @@
 #include "sys_utils.h"
 #include "Driver_IO.h"
 
-#include "board_config.h"
+#include "board_defs.h"
 
 #define CHIP_ID_REG 0x300a
 #define CHIP_ID_VAL 0x5640

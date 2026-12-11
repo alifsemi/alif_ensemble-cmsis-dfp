@@ -27,7 +27,7 @@
 #include "Driver_CPI.h"
 #include "sys_utils.h"
 
-#include "board_config.h"
+#include "board_defs.h"
 
 #if ((RTE_MT9M114_CAMERA_SENSOR_MIPI_ENABLE || RTE_MT9M114_CAMERA_SENSOR_CPI_ENABLE ||             \
       RTE_MT9M114_CAMERA_SENSOR_LPCPI_ENABLE) &&                                                   \
