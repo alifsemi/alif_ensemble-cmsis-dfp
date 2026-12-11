@@ -1274,7 +1274,6 @@ void i3c_master_init(I3C_Type *i3c)
 
 /**
   \fn           void i3c_slave_init(I3C_Type *i3c,
-                                    const uint8_t  slv_addr,
                                     const uint32_t core_clk)
   \brief        Initialize i3c slave.
                  This function will :
@@ -1283,11 +1282,10 @@ void i3c_master_init(I3C_Type *i3c)
                 Caller enables the controller after this returns.
   \param[in]    i3c       : Pointer to i3c register
                              set structure
-  \param[in]    slv_addr  : Slave own Address
   \param[in]    core_clk  : core clock
   \return       none
 */
-void i3c_slave_init(I3C_Type *i3c, const uint8_t slv_addr, const uint32_t core_clk)
+void i3c_slave_init(I3C_Type *i3c, const uint32_t core_clk)
 {
     int32_t  val;
     uint32_t clk_period;
@@ -1300,8 +1298,6 @@ void i3c_slave_init(I3C_Type *i3c, const uint8_t slv_addr, const uint32_t core_c
 
     /* Clear stale dynamic address so slave responds to SETDASA */
     i3c->I3C_DEVICE_ADDR &= ~I3C_DEVICE_ADDR_DYNAMIC_ADDR_VALID;
-    /* DEVICE_ADDR to set static addr with its valid bit */
-    i3c->I3C_DEVICE_ADDR |= (I3C_DEVICE_ADDR_STATIC_ADDR_VALID | slv_addr);
 
     /* Response buffer threshold */
     i3c->I3C_QUEUE_THLD_CTRL &=
