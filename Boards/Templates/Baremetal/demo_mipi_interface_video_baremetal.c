@@ -19,7 +19,7 @@
 
 #include "RTE_Components.h"
 #include "RTE_Device.h"
-#if defined(RTE_Compiler_IO_STDOUT)
+#if defined(RTE_CMSIS_Compiler_STDOUT) || defined(RTE_Compiler_IO_STDOUT)
 #include "retarget_init.h"
 #include "retarget_stdout.h"
 #endif  /* RTE_Compiler_IO_STDOUT */
