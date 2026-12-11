@@ -8,7 +8,7 @@
   <license>License.txt</license>
 
   <releases>
-      <release version="2.3.0-rc2"  tag="v2.3.0-rc2" url="https://github.com/alifsemi/alif_ensemble-cmsis-dfp/releases/download/v2.3.0-rc2/AlifSemiconductor.Ensemble.2.3.0-rc2.pack" date="2026-12-04">
+      <release version="2.3.0"  tag="v2.3.0" url="https://github.com/alifsemi/alif_ensemble-cmsis-dfp/releases/download/v2.3.0/AlifSemiconductor.Ensemble.2.3.0.pack" date="2026-12-11">
        - Update Host services to SE FW v1.113.0
        - Enable functional clocks after runp in demo_pm
        - Fix I2S demo
