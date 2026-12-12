@@ -27,7 +27,7 @@
 #error "I3C is not enabled in the RTE_Device.h"
 #endif
 
-#define ARM_I3C_DRV_VERSION ARM_DRIVER_VERSION_MAJOR_MINOR(9, 2) /* driver version */
+#define ARM_I3C_DRV_VERSION ARM_DRIVER_VERSION_MAJOR_MINOR(9, 4) /* driver version */
 
 #if I3C_DMA_ENABLE
 /* DMA helper macros */
@@ -2297,6 +2297,8 @@ static int I3Cx_DetachSlvDev(I3C_RESOURCES *i3c, uint8_t addr)
 static int32_t I3Cx_Control(I3C_RESOURCES *i3c, uint32_t control, uint32_t arg)
 {
     uint8_t            slv_addr       = 0U;
+    uint8_t            adaptive_mode  = 0U;
+    uint8_t            hot_join_en    = 0U;
     int32_t            pos            = 0;
     uint8_t            retry_cnt      = 0U;
     ARM_I3C_SLV_PID   *hal_pid;
@@ -2390,7 +2392,42 @@ static int32_t I3Cx_Control(I3C_RESOURCES *i3c, uint32_t control, uint32_t arg)
         i3c_disable(i3c->regs);
         i3c_slave_setup_adaptive_mode(i3c->regs, i3c->adaptive_mode);
         i3c_slave_enable_hot_join(i3c->regs, i3c->hj_en);
-        i3c_slave_init(i3c->regs, slv_addr, i3c->core_clk);
+        i3c_slave_set_static_addr(i3c->regs, slv_addr, true);
+        i3c_slave_init(i3c->regs, i3c->core_clk);
+        i3c_enable(i3c->regs);
+
+        if (!blocking_mode) {
+            i3c_slave_enable_interrupts(i3c->regs);
+        }
+        /* set state as slave enabled. */
+        i3c->state.enabled   = 1U;
+        i3c->state.is_master = 0U;
+        break;
+
+    case I3C_SLAVE_INIT:
+
+        /* Initialize and Enable i3c Slave */
+        slv_addr      = (arg & I3C_SLAVE_STATIC_ADDR_Msk);
+        adaptive_mode = ((arg & I3C_SLAVE_ADAPTIVE_MODE_Msk) >> I3C_SLAVE_ADAPTIVE_MODE_Pos);
+        hot_join_en   = ((arg & I3C_SLAVE_HOT_JOIN_Msk) >> I3C_SLAVE_HOT_JOIN_Pos);
+
+        /* Static address should be valid for adaptive mode */
+        if (adaptive_mode & (!slv_addr)) {
+            return ARM_DRIVER_ERROR_PARAMETER;
+        }
+
+        /* Keep the controller off until address and timing are programmed. */
+        i3c_disable(i3c->regs);
+        i3c_slave_setup_adaptive_mode(i3c->regs, adaptive_mode);
+        i3c_slave_enable_hot_join(i3c->regs, hot_join_en);
+
+        /* Set slave address with validity */
+        if (slv_addr) {
+            i3c_slave_set_static_addr(i3c->regs, slv_addr, true);
+        } else {
+            i3c_slave_set_static_addr(i3c->regs, slv_addr, false);
+        }
+        i3c_slave_init(i3c->regs, i3c->core_clk);
         i3c_enable(i3c->regs);
 
         if (!blocking_mode) {

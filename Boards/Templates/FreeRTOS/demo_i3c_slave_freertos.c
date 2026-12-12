@@ -20,9 +20,12 @@
  *
  *             I3C slave configuration.
  *             - In control API parameter:
- *               control : I3C_SET_SLAVE_ADDR(set slave address)
- *               arg     : I3C_SLAVE_ADDRESS macro is defined to set address
- *                         of slave
+ *               control : I3C_SLAVE_INIT (set slave address and
+ *                         initialize the slave)
+ *               arg     : Slave address, adaptive mode and Hot-Join.
+ *                         - Bits 6:0   : I3C_SLAVE_STATIC_ADDR(I3C_SLAVE_ADDRESS)
+ *                         - Bits 15:8  : I3C_SLAVE_ADAPTIVE_MODE_EN to enable
+ *                         - Bits 23:16 : I3C_SLAVE_HOT_JOIN_EN to enable
  *
  *             Hardware Setup:
  *              Required two boards one for Master and one for Slave
@@ -114,6 +117,10 @@ void vApplicationIdleHook(void)
 
 /* set slave address */
 #define I3C_SLAVE_ADDRESS (0X48)
+
+uint32_t arg = I3C_SLAVE_STATIC_ADDR(I3C_SLAVE_ADDRESS) |
+               I3C_SLAVE_ADAPTIVE_MODE_EN |
+               I3C_SLAVE_HOT_JOIN_EN;
 
 /* receive data from i3c */
 uint8_t __ALIGNED(4) rx_data[4];
@@ -273,7 +280,7 @@ void i3c_slave_loopback_thread(void *pvParameters)
     }
 
     /* Control I3C interface */
-    ret = I3Cdrv->Control(I3C_SLAVE_SET_ADDR, I3C_SLAVE_ADDRESS);
+    ret = I3Cdrv->Control(I3C_SLAVE_INIT, arg);
     if (ret != ARM_DRIVER_OK) {
         printf("\r\n Error: I3C Control failed.\r\n");
         goto error_poweroff;
