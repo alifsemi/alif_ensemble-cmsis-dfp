@@ -120,6 +120,10 @@ extern "C" {
 
 #define I3C_DEVICE_CTRL_ENABLE             BIT(31)
 #define I3C_DEVICE_CTRL_RESUME             BIT(30)
+/* Slave RESUME clears when the block can accept a new transfer. Bound that poll. */
+#define I3C_RESUME_WAIT_SPINS              100000U
+/* Error IRQ is raised before HALT is visible. Same bound as the Zephyr 1 ms wait. */
+#define I3C_HALT_WAIT_SPINS                100000U
 #define I3C_DEVICE_CTRL_ABORT              BIT(29)
 #define I3C_DEVICE_CTRL_DMA_ENABLE         BIT(28)
 #define I3C_DEVICE_CTRL_ADAPTIVE_I2C_I3C   BIT(27)
@@ -209,6 +213,11 @@ extern "C" {
 #define I3C_RESET_CTRL_RESP_QUEUE_RST             BIT(2)
 #define I3C_RESET_CTRL_CMD_QUEUE_RST              BIT(1)
 #define I3C_RESET_CTRL_SOFT_RST                   BIT(0)
+#define I3C_RESET_CTRL_QUEUE_FIFO_RST_Msk         (I3C_RESET_CTRL_IBI_QUEUE_RST | \
+                                                   I3C_RESET_CTRL_RX_FIFO_RST |   \
+                                                   I3C_RESET_CTRL_TX_FIFO_RST |   \
+                                                   I3C_RESET_CTRL_RESP_QUEUE_RST | \
+                                                   I3C_RESET_CTRL_CMD_QUEUE_RST)
 
 #define I3C_SLV_EVENT_STATUS_MWL_UPDATED          BIT(7)
 #define I3C_SLV_EVENT_STATUS_MRL_UPDATED          BIT(6)
@@ -275,6 +284,11 @@ extern "C" {
 
 #define I3C_PRESENT_STATE_MASTER_IDLE                                 (1U << 28U)
 #define I3C_PRESENT_STATE_CURRENT_MASTER                              (1U << 2U)
+#define I3C_PRESENT_STATE_CM_TFR_STS_Pos                              8U
+#define I3C_PRESENT_STATE_CM_TFR_STS_Msk                              GENMASK(13, I3C_PRESENT_STATE_CM_TFR_STS_Pos)
+/* CM_TFR_STS halt encoding. 0x6 is a master private-write code, so it means halt only in slave mode. */
+#define I3C_CM_TFR_STS_SLV_HALT                                       0x6U
+#define I3C_CM_TFR_STS_MST_HALT                                       0xFU
 
 #define I3C_DEVICE_ADDR_TABLE_POINTER_DEV_ADDR_TABLE_DEPTH_Pos        16U
 #define I3C_DEVICE_ADDR_TABLE_POINTER_P_DEV_ADDR_TABLE_START_ADDR_Msk GENMASK(15, 0)
@@ -952,16 +966,127 @@ static inline uint8_t i3c_get_buflen_to_threshold(uint16_t buflen)
 }
 
 /**
+  \fn           bool i3c_is_halted(I3C_Type *i3c)
+  \brief        Present-state HALT. Current master uses 0xF, otherwise 0x6.
+  \param[in]    i3c     : Pointer to i3c register set structure
+  \return       true when the controller is halted
+*/
+static inline bool i3c_is_halted(I3C_Type *i3c)
+{
+    uint32_t state   = i3c->I3C_PRESENT_STATE;
+    uint32_t tfr_sts = (state & I3C_PRESENT_STATE_CM_TFR_STS_Msk) >>
+                       I3C_PRESENT_STATE_CM_TFR_STS_Pos;
+    uint32_t halt;
+
+    /* Current-master selects the encoding, same as the Zephyr driver.
+     * 0x6 is a private write while this block owns SCL, and halt when it does not.
+     */
+    if ((state & I3C_PRESENT_STATE_CURRENT_MASTER) != 0U) {
+        halt = I3C_CM_TFR_STS_MST_HALT;
+    } else {
+        halt = I3C_CM_TFR_STS_SLV_HALT;
+    }
+
+    return tfr_sts == halt;
+}
+
+/**
+  \fn           bool i3c_is_idle(I3C_Type *i3c)
+  \brief        Controller idle. Master uses MASTER_IDLE. Slave uses CM_TFR_STS 0.
+  \param[in]    i3c     : Pointer to i3c register set structure
+  \return       true when the controller is idle
+*/
+static inline bool i3c_is_idle(I3C_Type *i3c)
+{
+    uint32_t state = i3c->I3C_PRESENT_STATE;
+
+    if ((state & I3C_PRESENT_STATE_CURRENT_MASTER) != 0U) {
+        return (state & I3C_PRESENT_STATE_MASTER_IDLE) != 0U;
+    }
+
+    return ((state & I3C_PRESENT_STATE_CM_TFR_STS_Msk) >>
+            I3C_PRESENT_STATE_CM_TFR_STS_Pos) == 0U;
+}
+
+/**
+  \fn           bool i3c_wait_halt(I3C_Type *i3c)
+  \brief        Poll until HALT is visible. The error IRQ is raised before that.
+  \param[in]    i3c     : Pointer to i3c register set structure
+  \return       true when HALT was seen
+*/
+static inline bool i3c_wait_halt(I3C_Type *i3c)
+{
+    uint32_t spins = I3C_HALT_WAIT_SPINS;
+
+    do {
+        if (i3c_is_halted(i3c)) {
+            return true;
+        }
+        if (i3c_is_idle(i3c)) {
+            return false;
+        }
+    } while (spins-- != 0U);
+
+    return false;
+}
+
+/**
+ * \fn           static inline void i3c_wait_reset_done(I3C_Type *i3c, uint32_t bits)
+ * \brief        Wait until the requested self-clearing RESET_CTRL bits read 0.
+ * \param[in]    i3c     : Pointer to i3c register set structure
+ * \param[in]    bits    : Reset bits just requested
+ * \return       none
+ */
+static inline void i3c_wait_reset_done(I3C_Type *i3c, uint32_t bits)
+{
+    uint32_t spins = I3C_HALT_WAIT_SPINS;
+
+    while ((i3c->I3C_RESET_CTRL & bits) != 0U) {
+        if (spins == 0U) {
+            break;
+        }
+        spins--;
+    }
+}
+
+/**
   \fn           void i3c_resume(I3C_Type *i3c)
-  \brief        resume i3c controller
-                 (use in case of any error)
+  \brief        After HALT is visible, write RESUME.
+                 Slave mode clears the bit when the block can accept a new
+                 transfer, so that clear is polled. Master mode clears it
+                 only when the next command is started, so this returns
+                 after the write.
   \param[in]    i3c     : Pointer to i3c register set structure
   \return       none
 */
 static inline void i3c_resume(I3C_Type *i3c)
 {
-    /* Resume i3c controller */
+    uint32_t spins;
+    bool     slave;
+
+    if (!i3c_wait_halt(i3c)) {
+        return;
+    }
+
+    /* FIFO and queue reset bits stay set until those resets finish. */
+    i3c_wait_reset_done(i3c, I3C_RESET_CTRL_QUEUE_FIFO_RST_Msk);
+
     i3c->I3C_DEVICE_CTRL |= I3C_DEVICE_CTRL_RESUME;
+
+    slave = ((i3c->I3C_DEVICE_CTRL_EXTENDED &
+              I3C_DEVICE_CTRL_EXTENDED_DEV_OPERATION_MODE_Msk) ==
+             I3C_DEVICE_CTRL_EXTENDED_DEV_OP_MODE_SLV);
+    if (!slave) {
+        return;
+    }
+
+    spins = I3C_RESUME_WAIT_SPINS;
+    while ((i3c->I3C_DEVICE_CTRL & I3C_DEVICE_CTRL_RESUME) != 0U) {
+        if (spins == 0U) {
+            break;
+        }
+        spins--;
+    }
 }
 
 /**
@@ -973,6 +1098,7 @@ static inline void i3c_resume(I3C_Type *i3c)
 static inline void i3c_flush_tx_fifo(I3C_Type *i3c)
 {
     i3c->I3C_RESET_CTRL |= I3C_RESET_CTRL_TX_FIFO_RST;
+    i3c_wait_reset_done(i3c, I3C_RESET_CTRL_TX_FIFO_RST);
 }
 
 /**
@@ -984,6 +1110,7 @@ static inline void i3c_flush_tx_fifo(I3C_Type *i3c)
 static inline void i3c_flush_rx_fifo(I3C_Type *i3c)
 {
     i3c->I3C_RESET_CTRL |= I3C_RESET_CTRL_RX_FIFO_RST;
+    i3c_wait_reset_done(i3c, I3C_RESET_CTRL_RX_FIFO_RST);
 }
 
 /**
@@ -995,6 +1122,7 @@ static inline void i3c_flush_rx_fifo(I3C_Type *i3c)
 static inline void i3c_flush_cmd_queue(I3C_Type *i3c)
 {
     i3c->I3C_RESET_CTRL |= I3C_RESET_CTRL_CMD_QUEUE_RST;
+    i3c_wait_reset_done(i3c, I3C_RESET_CTRL_CMD_QUEUE_RST);
 }
 
 /**
@@ -1006,6 +1134,7 @@ static inline void i3c_flush_cmd_queue(I3C_Type *i3c)
 static inline void i3c_flush_resp_queue(I3C_Type *i3c)
 {
     i3c->I3C_RESET_CTRL |= I3C_RESET_CTRL_RESP_QUEUE_RST;
+    i3c_wait_reset_done(i3c, I3C_RESET_CTRL_RESP_QUEUE_RST);
 }
 
 /**
@@ -1017,6 +1146,7 @@ static inline void i3c_flush_resp_queue(I3C_Type *i3c)
 static inline void i3c_flush_ibi_queue(I3C_Type *i3c)
 {
     i3c->I3C_RESET_CTRL |= I3C_RESET_CTRL_IBI_QUEUE_RST;
+    i3c_wait_reset_done(i3c, I3C_RESET_CTRL_IBI_QUEUE_RST);
 }
 
 /**
