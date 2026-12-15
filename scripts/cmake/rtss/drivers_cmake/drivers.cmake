@@ -180,6 +180,9 @@ target_sources(${DRIVER_LIB} PRIVATE
     $<$<BOOL:${ENABLE_ARX3A0_CAMERA}>:${ALIF_COMPONENTS_SRC_DIR}/arx3A0_camera_sensor.c>
     $<$<AND:$<BOOL:${ENABLE_ARX3A0_CAMERA}>,$<BOOL:${ENABLE_ISP}>>:${ALIF_CMSIS_DRIVER_SRC_DIR}/arx3a0_isp_param.c>
 
+    #Camera OG0TC1B Driver
+    $<$<BOOL:${ENABLE_OG0TC1B_CAMERA}>:${ALIF_COMPONENTS_SRC_DIR}/og0tc1b_camera_sensor.c>
+
     #Camera AR0144  Driver
     $<$<BOOL:${ENABLE_AR0144_CAMERA}>:${ALIF_COMPONENTS_SRC_DIR}/ar0144_camera_sensor.c>
 
