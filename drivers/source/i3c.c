@@ -63,13 +63,13 @@ static void i3c_read_rx_fifo(I3C_Type *i3c, uint8_t *bytes, uint32_t nbytes)
     /* FIXME Add check for MAX RX FIFO Length */
     for (i = 0; i < len_in_words; i++) {
         /* FIXME Fix Memory Alignment issue */
-        *((uint32_t *) bytes)  = i3c->I3C_RX_DATA_PORT;
+        *((uint32_t *) bytes)  = i3c_read_rx_data(i3c);
         bytes                 += 4;
     }
 
     /* read the last word and copy the actual remaining data */
     if (nbytes & 3) {
-        tmp = i3c->I3C_RX_DATA_PORT;
+        tmp = i3c_read_rx_data(i3c);
         memcpy(bytes, &tmp, nbytes & 3);
     }
 }
@@ -1751,24 +1751,23 @@ void i3c_slave_irq_handler(I3C_Type *i3c, i3c_xfer_t *xfer)
 
         case I3C_SLV_RX_TID:
             if (i3c_is_dma_enable(i3c) && xfer->slv_rx_resp_pending) {
-                xfer->slv_rx_resp_pending = 0;
-                if (rx_len == xfer->slv_rx_done_len) {
-                    /* Trailing RESP for the xfer DMA already completed.
-                     * Match on that xfer's armed length so a newly
-                     * armed STOP-short (DATA_LEN < done_len) is not
-                     * discarded after an immediate SlaveReceive re-arm.
-                     */
-                    break;
-                }
-                /* DATA_LEN does not match the completed xfer — this is
-                 * STOP-short / abort of the currently armed receive.
+                /* The DMA callback already stored this frame and is waiting
+                 * to deliver. DATA_LENGTH is the byte count GetRxCount
+                 * reports. HandleSuccess delivers.
                  */
+                if (xfer->rx_len) {
+                    xfer->rx_cur_cnt = rx_len;
+                    xfer->status |= (I3C_XFER_STATUS_DONE | I3C_XFER_STATUS_SLV_RX_DONE);
+                } else {
+                    xfer->slv_rx_resp_pending = 0U;
+                }
+                break;
             }
             if (xfer->rx_len) {
                 if (i3c_is_dma_enable(i3c)) {
-                    /* RESP is the abort / STOP-short of the currently
-                     * armed xfer (DMA cb never fires). Record actual
-                     * byte count so HandleSuccess can detect it.
+                    /* Byte count from the response. HandleSuccess stops a
+                     * short DMA, or leaves a full word count for the DMA
+                     * callback.
                      */
                     xfer->rx_cur_cnt = rx_len;
                 } else {
