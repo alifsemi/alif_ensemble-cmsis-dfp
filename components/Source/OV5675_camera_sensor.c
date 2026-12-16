@@ -524,7 +524,7 @@ static const OV5675_REG OV5675_1280x720_regs[] = {
     {0x3672, 0x11}, /* ANACTRL72 */
     {0x3673, 0x11}, /* ANACTRL73 */
     /* Timing control */
-    {0x3714, 0x24}, /* SENCTRL14: full resolution setting */
+    {0x3714, 0x28}, /* SENCTRL14: 2x2 binning setting */
     {0x371a, 0x3e}, /* SENCTRL1a */
     {0x3733, 0x10}, /* SENCTRL33 */
     {0x3734, 0x00}, /* SENCTRL34 */
@@ -589,12 +589,12 @@ static const OV5675_REG OV5675_1280x720_regs[] = {
     {0x3c97, 0x00}, /* STROBE_CTRL97 */
     /* BLC */
     {0x4001, 0xe0}, /* BLC_CTRL01 */
-    {0x4008, 0x02}, /* BLC_CTRL08: BLC start line */
-    {0x4009, 0x0d}, /* BLC_CTRL09: BLC end line */
+    {0x4008, 0x00}, /* BLC_CTRL08: BLC start line */
+    {0x4009, 0x07}, /* BLC_CTRL09: BLC end line */
     {0x400f, 0x80}, /* BLC_CTRL0f */
     {0x4013, 0x02}, /* BLC_CTRL13 */
     {0x4040, 0x00}, /* BLC_CTRL40 */
-    {0x4041, 0x07}, /* BLC_CTRL41 */
+    {0x4041, 0x03}, /* BLC_CTRL41 */
     {0x404c, 0x50}, /* BLC_CTRL4c */
     {0x404e, 0x20}, /* BLC_CTRL4e */
     /* VFIFO / format */
@@ -669,7 +669,7 @@ static const OV5675_REG OV5675_1280x720_regs[] = {
 
 #if (RTE_OV5675_CAMERA_SENSOR_IMAGE_CONFIG == 3)
 /**
- * @brief OV5675 Camera Sensor Resolution 640x480 (VGA, 4x4 binned, RAW10)
+ * @brief OV5675 Camera Sensor Resolution 640x480 (VGA, 2x2 binned, centered crop, RAW10)
  *        MIPI data rate: 900 Mbps, 2 lanes
  */
 static const OV5675_REG OV5675_640x480_regs[] = {
@@ -695,7 +695,7 @@ static const OV5675_REG OV5675_640x480_regs[] = {
     {0x3620, 0x80}, /* ANACTRL20 */
     {0x3642, 0x0e}, /* ANACTRL42 */
     {0x3661, 0x00}, /* ANACTRL61 */
-    {0x3662, 0x04}, /* ANACTRL62: 4x binning mode */
+    {0x3662, 0x08}, /* ANACTRL62: analog binning control (2x2) */
     {0x3664, 0xf3}, /* ANACTRL64 */
     {0x3665, 0x9e}, /* ANACTRL65 */
     {0x3667, 0xa5}, /* ANACTRL67 */
@@ -717,23 +717,23 @@ static const OV5675_REG OV5675_640x480_regs[] = {
     {0x37a1, 0x14}, /* SENCTRL_a1 */
     {0x37a8, 0x1c}, /* SENCTRL_a8 */
     {0x37ab, 0x0f}, /* SENCTRL_ab */
-    {0x37c2, 0x24}, /* SENCTRL_c2: 4x4 binning */
+    {0x37c2, 0x14}, /* SENCTRL_c2: PCLK period, 2x2 binning */
     {0x37cb, 0x00}, /* SENCTRL_cb */
     {0x37cc, 0x00}, /* SENCTRL_cc */
     {0x37cd, 0x00}, /* SENCTRL_cd */
     {0x37ce, 0x00}, /* SENCTRL_ce */
     {0x37d8, 0x02}, /* SENCTRL_d8 */
-    {0x37d9, 0x02}, /* SENCTRL_d9 */
+    {0x37d9, 0x04}, /* SENCTRL_d9: 2x2 binning */
     {0x37dc, 0x04}, /* SENCTRL_dc */
-    /* Window / crop / output size - 640x480 (4x4 binned from 2624x1976) */
-    {0x3800, 0x00}, /* H_CROP_START[11:8] = 0 */
-    {0x3801, 0x00}, /* H_CROP_START[7:0]  = 0 */
-    {0x3802, 0x00}, /* V_CROP_START[11:8] = 0 */
-    {0x3803, 0x00}, /* V_CROP_START[7:0]  = 0 */
-    {0x3804, 0x0a}, /* H_CROP_END[11:8]   = 0x0a */
-    {0x3805, 0x3f}, /* H_CROP_END[7:0]    = 0x3f => 2623 */
-    {0x3806, 0x07}, /* V_CROP_END[11:8]   = 0x07 */
-    {0x3807, 0xb7}, /* V_CROP_END[7:0]    = 0xb7 => 1975 */
+    /* Window / crop / output size - 640x480 (2x2 binned, centered crop from 2624x1976) */
+    {0x3800, 0x02}, /* H_CROP_START[11:8] = 0x02 */
+    {0x3801, 0x90}, /* H_CROP_START[7:0]  = 0x90 => 656 */
+    {0x3802, 0x01}, /* V_CROP_START[11:8] = 0x01 */
+    {0x3803, 0xec}, /* V_CROP_START[7:0]  = 0xec => 492 */
+    {0x3804, 0x07}, /* H_CROP_END[11:8]   = 0x07 */
+    {0x3805, 0xaf}, /* H_CROP_END[7:0]    = 0xaf => 1967 */
+    {0x3806, 0x05}, /* V_CROP_END[11:8]   = 0x05 */
+    {0x3807, 0xcb}, /* V_CROP_END[7:0]    = 0xcb => 1483 */
     {0x3808, 0x02}, /* X_OUTPUT_SIZE[11:8] = 0x02 */
     {0x3809, 0x80}, /* X_OUTPUT_SIZE[7:0]  = 0x80 => 640 */
     {0x380a, 0x01}, /* Y_OUTPUT_SIZE[11:8] = 0x01 */
@@ -744,12 +744,12 @@ static const OV5675_REG OV5675_640x480_regs[] = {
     {0x380f, 0xd0}, /* V_TOTAL_SIZE[7:0]   = 0xd0 => VTS=2000 */
     {0x3811, 0x08}, /* H_WIN_OFFSET[7:0]   = 8 */
     {0x3813, 0x0d}, /* V_WIN_OFFSET[7:0]   = 13 */
-    {0x3814, 0x07}, /* H_ODD_INC  = 7 (4x binning) */
+    {0x3814, 0x03}, /* H_ODD_INC  = 3 (2x binning) */
     {0x3815, 0x01}, /* H_EVEN_INC = 1 */
-    {0x3816, 0x07}, /* V_ODD_INC  = 7 (4x binning) */
+    {0x3816, 0x03}, /* V_ODD_INC  = 3 (2x binning) */
     {0x3817, 0x01}, /* V_EVEN_INC = 1 */
     {0x381e, 0x02}, /* TIMING_CTRL1e */
-    {0x3820, 0x8f}, /* TIMING_FORMAT1: 4x binning on */
+    {0x3820, 0x8b}, /* TIMING_FORMAT1: binning on (2x2) */
     {0x3821, 0x01}, /* TIMING_FORMAT2: mirror on */
     {0x3832, 0x04}, /* TIMING_CTRL32 */
     /* Strobe / FREX */
@@ -769,7 +769,7 @@ static const OV5675_REG OV5675_640x480_regs[] = {
     /* BLC */
     {0x4001, 0xe0}, /* BLC_CTRL01 */
     {0x4008, 0x00}, /* BLC_CTRL08: start line */
-    {0x4009, 0x03}, /* BLC_CTRL09: end line (VGA) */
+    {0x4009, 0x07}, /* BLC_CTRL09: BLC end line */
     {0x400f, 0x80}, /* BLC_CTRL0f */
     {0x4013, 0x02}, /* BLC_CTRL13 */
     {0x4040, 0x00}, /* BLC_CTRL40 */
