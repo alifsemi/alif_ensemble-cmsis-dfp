@@ -575,6 +575,27 @@ static inline void i3c_master_set_dynamic_addr(I3C_Type *i3c)
 }
 
 /**
+  \fn          static inline void i3c_slave_set_static_addr(I3C_Type *i3c,
+  \                                                         uint8_t addr,
+  \                                                         bool valid)
+  \brief       Sets static address of the slave device
+  \param[in]   i3c   Pointer to i3c register map
+  \param[in]   addr  static address
+  \param[in]   valid static address valid or not
+  \return      None
+*/
+static inline void i3c_slave_set_static_addr(I3C_Type *i3c, uint8_t addr, bool valid)
+{
+    if (valid) {
+        /* DEVICE_ADDR to set static addr with its valid bit */
+        i3c->I3C_DEVICE_ADDR = (I3C_DEVICE_ADDR_STATIC_ADDR_VALID | addr);
+    } else {
+        i3c->I3C_DEVICE_ADDR &= ~(I3C_DEVICE_ADDR_STATIC_ADDR_VALID |
+                                  I3C_DEVICE_ADDR_STATIC_ADDR_Msk);
+    }
+}
+
+/**
   \fn          static inline uint8_t i3c_get_static_addr(I3C_Type *i3c)
   \brief       returns static address of the device
   \param[in]   i3c   Pointer to i3c register map
@@ -1569,7 +1590,6 @@ void i3c_master_init(I3C_Type *i3c);
 
 /**
   \fn           void i3c_slave_init(I3C_Type *i3c,
-                                    const uint8_t  slv_addr,
                                     const uint32_t core_clk)
   \brief        Initialize i3c slave.
                  This function will :
@@ -1578,11 +1598,10 @@ void i3c_master_init(I3C_Type *i3c);
                 Caller enables the controller after this returns.
   \param[in]    i3c       : Pointer to i3c register
                              set structure
-  \param[in]    slv_addr  : Slave own Address
   \param[in]    core_clk  : core clock
   \return       none
 */
-void i3c_slave_init(I3C_Type *i3c, const uint8_t slv_addr, const uint32_t core_clk);
+void i3c_slave_init(I3C_Type *i3c, const uint32_t core_clk);
 
 /**
   \fn           int32_t i3c_slave_req_bus_mastership(I3C_Type *i3c)
