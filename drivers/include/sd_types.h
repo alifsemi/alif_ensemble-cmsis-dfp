@@ -252,6 +252,7 @@ typedef struct _mmc_ext_csd {
     uint8_t           device_type;
     uint8_t           power_class;
     uint8_t           mmc_drv_strength;
+    uint8_t           generic_cmd6_time; /*!< EXT_CSD[248], units of 10 ms */
 } mmc_ext_csd_t;
 
 /**
