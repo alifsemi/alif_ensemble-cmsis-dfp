@@ -1519,6 +1519,15 @@
 // <i> Default: DISABLE
 #define RTE_I3C_SLAVE_ADAPTIVE_MODE_ENABLE 0
 
+// <o> I3C Slave Hot-Join Enable
+//    <0=> DISABLE
+//    <1=> ENABLE
+// <i> Controls whether the I3C slave issues a Hot-Join request.
+// <i> Hot-Join lets a slave attach to a bus that is already running
+// <i> and obtain a dynamic address from the controller.
+// <i> Default: DISABLE
+#define RTE_I3C_SLAVE_HOT_JOIN_ENABLE      0
+
 #endif
 // </e> I3C (Improved Inter-Integrated Circuit) [Driver_I3C]
 
@@ -8190,6 +8199,24 @@
 // <i> Default: 10ms (Considered the input clock as 100MHz)
 #define RTE_I2C0_SDA_STUCK_LOW_TIMEOUT 1000000
 
+// <o> I2C0 FS Spike Length (ns) <1-50>
+// <i> Defines the FS spike suppression length for I2C0 (in nanoseconds).
+// <i> Used for Standard, Fast and Fast-mode Plus
+// <i> Default: 50
+#define RTE_I2C0_FS_SPIKE_LENGTH_NS 50
+
+// <o> I2C0 HS Spike Length (ns) <1-10>
+// <i> Defines the HS spike suppression length for I2C0 (in nanoseconds).
+// <i> Used for High-speed mode
+// <i> Default: 10
+#define RTE_I2C0_HS_SPIKE_LENGTH_NS 10
+
+// <o> I2C0 blocking mode enable
+//    <0=> DISABLE
+//    <1=> ENABLE
+// <i> Defines Blocking mode support for I2C0
+// <i> Default: DISABLE
+#define RTE_I2C0_BLOCKING_MODE_ENABLE 0
 
 // <o> I2C0 DMA ENABLE
 //    <0=> DISABLE
@@ -8244,6 +8271,26 @@
 // <i> Default: 10ms (Considered the input clock as 100MHz)
 #define RTE_I2C1_SDA_STUCK_LOW_TIMEOUT 1000000
 
+// <o> I2C1 FS Spike Length (ns) <1-50>
+// <i> Defines the FS spike suppression length for I2C1 (in nanoseconds).
+// <i> Used for Standard, Fast and Fast-mode Plus
+// <i> Default: 50
+#define RTE_I2C1_FS_SPIKE_LENGTH_NS 50
+
+// <o> I2C1 HS Spike Length (ns) <1-10>
+// <i> Defines the HS spike suppression length for I2C1 (in nanoseconds).
+// <i> Used for High-speed mode
+// <i> Default: 10
+#define RTE_I2C1_HS_SPIKE_LENGTH_NS 10
+
+// <o> I2C1 blocking mode enable
+//    <0=> DISABLE
+//    <1=> ENABLE
+// <i> Defines Blocking mode support for I2C1
+// <i> Default: DISABLE
+#define RTE_I2C1_BLOCKING_MODE_ENABLE 0
+
+
 // <o> I2C1 DMA ENABLE
 //    <0=> DISABLE
 //    <1=> ENABLE
@@ -8296,6 +8343,25 @@
 // <i> Defines SDA stuck-at-low timeout (in ic_clk cycles).
 // <i> Default: 10ms (Considered the input clock as 100MHz)
 #define RTE_I2C2_SDA_STUCK_LOW_TIMEOUT 1000000
+
+// <o> I2C2 FS Spike Length (ns) <1-50>
+// <i> Defines the FS spike suppression length for I2C2 (in nanoseconds).
+// <i> Used for Standard, Fast and Fast-mode Plus
+// <i> Default: 50
+#define RTE_I2C2_FS_SPIKE_LENGTH_NS 50
+
+// <o> I2C2 HS Spike Length (ns) <1-10>
+// <i> Defines the HS spike suppression length for I2C2 (in nanoseconds).
+// <i> Used for High-speed mode
+// <i> Default: 10
+#define RTE_I2C2_HS_SPIKE_LENGTH_NS 10
+
+// <o> I2C2 blocking mode enable
+//    <0=> DISABLE
+//    <1=> ENABLE
+// <i> Defines Blocking mode support for I2C2
+// <i> Default: DISABLE
+#define RTE_I2C2_BLOCKING_MODE_ENABLE 0
 
 // <o> I2C2 DMA ENABLE
 //    <0=> DISABLE
@@ -8350,6 +8416,25 @@
 // <i> Defines SDA stuck-at-low timeout (in ic_clk cycles).
 // <i> Default: 10ms (Considered the input clock as 100MHz)
 #define RTE_I2C3_SDA_STUCK_LOW_TIMEOUT 1000000
+
+// <o> I2C3 FS Spike Length (ns) <1-50>
+// <i> Defines the FS spike suppression length for I2C3 (in nanoseconds).
+// <i> Used for Standard, Fast and Fast-mode Plus
+// <i> Default: 50
+#define RTE_I2C3_FS_SPIKE_LENGTH_NS 50
+
+// <o> I2C3 HS Spike Length (ns) <1-10>
+// <i> Defines the HS spike suppression length for I2C3 (in nanoseconds).
+// <i> Used for High-speed mode
+// <i> Default: 10
+#define RTE_I2C3_HS_SPIKE_LENGTH_NS 10
+
+// <o> I2C3 blocking mode enable
+//    <0=> DISABLE
+//    <1=> ENABLE
+// <i> Defines Blocking mode support for I2C3
+// <i> Default: DISABLE
+#define RTE_I2C3_BLOCKING_MODE_ENABLE 0
 
 // <o> I2C3 DMA ENABLE
 //    <0=> DISABLE

@@ -24,6 +24,7 @@ project:
     - component: Services:Secure Enclave:Initialization Helper&Source
 
     - component: BSP:Board Config
+    - component: BSP:AppKit Config&AppKit-E7-AIML
 
     - component: CMSIS:CORE
     - component: CMSIS:OS Tick:SysTick
@@ -35,10 +36,6 @@ project:
     - component: CMSIS Driver:GPIO
     - component: CMSIS Driver:USART
     - component: CMSIS Driver:VIO:Board&AppKit-E7-AIML
-
-  # List of include paths passed via the command line to the build tool.
-  add-path:
-    - ./ConductorTool
 
   # List of source groups and files added to a project or a layer.
   groups:
