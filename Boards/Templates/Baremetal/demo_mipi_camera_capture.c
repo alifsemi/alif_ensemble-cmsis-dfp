@@ -60,10 +60,7 @@ static ARM_DRIVER_CPI *CAMERAdrv = &Driver_CPI;
  *
  *   - ARX3A0  (560x560,  IPI-16 RAW8)
  *   - MT9M114 (1280x720, IPI-16 RAW8)
- *   - OV5675  (1296x972, IPI-16 RAW8)
- *
- * Note: Sensors output RAW10, but CPI interface default is IPI-16 RAW8.
- *       CPI color mode can be changed via RTE configuration if needed.
+ *   - OV5675  (1296x972, IPI-16 RAW10)
  */
 #if defined(RTE_Drivers_CAMERA_SENSOR_ARX3A0) && \
     (RTE_ARX3A0_CAMERA_SENSOR_CSI_ENABLE) && \
@@ -99,7 +96,8 @@ static ARM_DRIVER_CPI *CAMERAdrv = &Driver_CPI;
   #define SELECTED_CAMERA_SENSOR     "OV5675"
   #define FRAME_WIDTH                RTE_OV5675_CAMERA_SENSOR_FRAME_WIDTH
   #define FRAME_HEIGHT               RTE_OV5675_CAMERA_SENSOR_FRAME_HEIGHT
-  #define BYTES_PER_PIXEL 1
+  /* OV5675 IPI-16 RAW10 uses 2 bytes per pixel. For IPI-16 RAW8, set BYTES_PER_PIXEL to 1. */
+  #define BYTES_PER_PIXEL 2
 
 #else
   #error "No enabled camera sensor with RTE instance 0 (ARX3A0, MT9M114, OV5675)"
@@ -109,7 +107,7 @@ static ARM_DRIVER_CPI *CAMERAdrv = &Driver_CPI;
  * Resolution and IPI format based on selected sensor:
  *   - ARX3A0  : 560x560,  IPI-16 RAW8
  *   - MT9M114 : 1280x720, IPI-16 RAW8
- *   - OV5675  : 1296x972, IPI-16 RAW8
+ *   - OV5675  : 1296x972, IPI-16 RAW10
  */
 
 /* Allocate Camera frame buffer memory using memory pool section in
