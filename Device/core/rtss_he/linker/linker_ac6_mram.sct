@@ -54,6 +54,22 @@ LR_ROM __ROM_BASE NOCOMPRESS __ROM_SIZE  {    ; load region size_region
 
   ITCM_RAM __ITCM_BASE __ITCM_SIZE  {                     ; RW code
    ; Specify objects intended to execute out of ITCM
+   ; Dual-camera MRAM XIP: CPI/CSI/DPHY/I2C/sensor Select and FreeRTOS port
+   ; paths are timing-critical on sensor switch. Keep their RO in ITCM
+   ; so they do not execute as slow MRAM XIP.
+   Driver_CPI.o (+RO)
+   Driver_MIPI_CSI2.o (+RO)
+   Driver_I2C.o (+RO)
+   DPHY_CSI2.o (+RO)
+   DPHY_Common.o (+RO)
+   cpi.o (+RO)
+   csi.o (+RO)
+   Camera_Sensor.o (+RO)
+   Camera_Sensor_i2c.o (+RO)
+   OV5675_camera_sensor.o (+RO)
+   arx3A0_camera_sensor.o (+RO)
+   port.o (+RO)
+   portasm.o (+RO)
   }
 
   RW_RAM __RW_BASE __RW_SIZE  {                     ; RW data
