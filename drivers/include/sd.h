@@ -133,6 +133,30 @@ extern "C" {
 #define SDMMC_EXT_CSD_HS_MODE             0x1U
 #define SDMMC_EXT_CSD_BOOT_WR_PROTECT     0x1U
 
+/* eMMC R1 card status error bits. They are cleared when read, so they
+ * are accumulated over every response that follows a SWITCH.
+ */
+#define SDMMC_R1_COM_CRC_ERROR            (1U << 23)
+#define SDMMC_R1_ILLEGAL_COMMAND          (1U << 22)
+#define SDMMC_R1_CC_ERROR                 (1U << 20)
+#define SDMMC_R1_ERROR                    (1U << 19)
+#define SDMMC_R1_SWITCH_ERROR             (1U << 7)
+#define SDMMC_R1_SWITCH_ERR_Msk           (SDMMC_R1_COM_CRC_ERROR | SDMMC_R1_ILLEGAL_COMMAND | \
+                                           SDMMC_R1_CC_ERROR | SDMMC_R1_ERROR |             \
+                                           SDMMC_R1_SWITCH_ERROR)
+
+/* EXT_CSD[196] DEVICE_TYPE bit 1: High Speed SDR at 52 MHz supported. */
+#define SDMMC_EXT_CSD_DEV_TYPE_HS52       (1U << 1)
+
+/* EXT_CSD[248] GENERIC_CMD6_TIME, in units of 10 ms (0 before eMMC 4.5). */
+#define SDMMC_EXT_CSD_GENERIC_CMD6_TIME   248U
+
+/* eMMC SWITCH busy polling. The default timeout is used when the card
+ * does not report GENERIC_CMD6_TIME.
+ */
+#define SDMMC_EMMC_SWITCH_POLL_US         100U
+#define SDMMC_EMMC_SWITCH_TIMEOUT_DEF_MS  500U
+
 /* CMD6 Argument Format */
 #define SDMMC_CMD6_BLK_SIZE               64U
 #define SDMMC_CMD6_DELAY                  5000U

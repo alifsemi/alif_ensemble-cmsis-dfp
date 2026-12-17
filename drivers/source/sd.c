@@ -572,6 +572,105 @@ static SD_DRV_STATUS sd_get_card_status(sd_handle_t *pHsd, uint32_t *pstatus)
 }
 
 /**
+ * \fn           static SD_DRV_STATUS sd_emmc_switch(sd_handle_t *pHsd,
+ *                                                   uint8_t index, uint8_t value)
+ * \brief        Write one EXT_CSD byte with eMMC CMD6 (SWITCH), poll CMD13 until
+ *               the card is back in TRAN and check the accumulated R1 errors.
+ * \param[in]    pHsd - Global SD Handle pointer
+ * \param[in]    index - EXT_CSD byte index
+ * \param[in]    value - value to write
+ * \return       SD_DRV_STATUS_OK: switch done.
+ *               SD_DRV_STATUS_ERR: card back in TRAN, switch rejected.
+ *               SD_DRV_STATUS_TIMEOUT_ERR: no response or busy timeout,
+ *               card state unknown.
+ */
+static SD_DRV_STATUS sd_emmc_switch(sd_handle_t *pHsd, uint8_t index, uint8_t value)
+{
+    uint32_t r1;
+    uint32_t err;
+    uint32_t state;
+    uint32_t polls;
+    uint32_t max_polls;
+    uint32_t timeout_ms = (uint32_t)pHsd->mmc_ext_csd.generic_cmd6_time * 10U;
+
+    if (timeout_ms == 0U) {
+        timeout_ms = SDMMC_EMMC_SWITCH_TIMEOUT_DEF_MS;
+    }
+    max_polls = (timeout_ms * 1000U) / SDMMC_EMMC_SWITCH_POLL_US;
+
+    /* eMMC CMD6 has no data phase. It is an R1b command: the card holds
+     * DAT0 low until the switch is done, so completion is detected by
+     * polling CMD13 below.
+     */
+    pHsd->sd_cmd.cmdidx       = CMD6;
+    pHsd->sd_cmd.rsp_type     = SDMMC_RESP_R1;
+    pHsd->sd_cmd.arg          = SDMMC_EXT_CSD_WRITE_Msk |
+                                SDMMC_EXT_CSD_IDX_Msk((uint32_t)index) |
+                                SDMMC_EXT_CSD_VAL_Msk((uint32_t)value);
+    pHsd->sd_cmd.data_present = false;
+    pHsd->sd_cmd.xfer_mode    = 0U;
+    pHsd->sd_cmd.retries      = SDMMC_CMD_RETRIES;
+
+    if (sdhc_send_cmd(pHsd, &pHsd->sd_cmd) != SDHC_STATUS_OK) {
+        SD_LOG_ERR("eMMC SWITCH EXT_CSD[%u]=%u: CMD6 failed",
+                   (unsigned int)index, (unsigned int)value);
+        sd_error_handler();
+        return SD_DRV_STATUS_TIMEOUT_ERR;
+    }
+
+    /* A CRC or illegal-command error is reported in the next response,
+     * so keep anything already latched in the CMD6 response.
+     */
+    err = sdhc_get_response1(pHsd) & SDMMC_R1_SWITCH_ERR_Msk;
+
+    /* CMD13 is accepted in PRG. The card returns to TRAN when it is done.
+     * The R1 error bits are cleared on read, so they are accumulated.
+     */
+    for (polls = 1U; ; polls++) {
+        sys_busy_loop_us(SDMMC_EMMC_SWITCH_POLL_US);
+
+        pHsd->sd_cmd.cmdidx       = CMD13;
+        pHsd->sd_cmd.rsp_type     = SDMMC_RESP_R1;
+        pHsd->sd_cmd.arg          = pHsd->sd_card.relcardadd;
+        pHsd->sd_cmd.data_present = false;
+        pHsd->sd_cmd.xfer_mode    = 0U;
+        pHsd->sd_cmd.retries      = SDMMC_CMD_RETRIES;
+
+        if (sdhc_send_cmd(pHsd, &pHsd->sd_cmd) != SDHC_STATUS_OK) {
+            SD_LOG_ERR("eMMC SWITCH EXT_CSD[%u]=%u: CMD13 failed",
+                       (unsigned int)index, (unsigned int)value);
+            sd_error_handler();
+            return SD_DRV_STATUS_TIMEOUT_ERR;
+        }
+
+        r1    = sdhc_get_response1(pHsd);
+        err  |= r1 & SDMMC_R1_SWITCH_ERR_Msk;
+        state = (r1 & SDHC_STATUS_Msk) >> SDHC_STATUS_Pos;
+
+        if (state == SD_CARD_STATE_TRAN) {
+            break;
+        }
+
+        if (polls >= max_polls) {
+            SD_LOG_ERR("eMMC SWITCH EXT_CSD[%u]=%u: busy timeout %" PRIu32 " ms, R1 0x%08" PRIx32,
+                       (unsigned int)index, (unsigned int)value, timeout_ms, r1);
+            return SD_DRV_STATUS_TIMEOUT_ERR;
+        }
+    }
+
+    if (err != 0U) {
+        SD_LOG_ERR("eMMC SWITCH EXT_CSD[%u]=%u: rejected, R1 errors 0x%08" PRIx32,
+                   (unsigned int)index, (unsigned int)value, err);
+        return SD_DRV_STATUS_ERR;
+    }
+
+    SD_LOG_DBG("eMMC SWITCH EXT_CSD[%u]=%u: done after %" PRIu32 " poll(s)",
+               (unsigned int)index, (unsigned int)value, polls);
+
+    return SD_DRV_STATUS_OK;
+}
+
+/**
  * \fn           static SD_DRV_STATUS sd_set_bus_width(sd_handle_t *pHsd, uint8_t buswidth)
  * \brief        Configure required bus width for Host and Card
  * \param[in]    pHsd - Global SD Handle pointer
@@ -582,6 +681,7 @@ static SD_DRV_STATUS sd_set_bus_width(sd_handle_t *pHsd, uint8_t buswidth)
 {
 
     uint32_t status;
+    SD_DRV_STATUS sw_status;
     uint32_t timeout_cnt = SDMMC_CMD_TIMEOUT;
     sdmmc_io_t io_param = {0};
 
@@ -623,34 +723,29 @@ static SD_DRV_STATUS sd_set_bus_width(sd_handle_t *pHsd, uint8_t buswidth)
 
     } else {
 
-        /* Send CMD6 to write protect boot partition 1 */
-        pHsd->sd_cmd.cmdidx   = CMD6;
-        pHsd->sd_cmd.rsp_type = SDMMC_RESP_R48;
-        pHsd->sd_cmd.arg      = SDMMC_EXT_CSD_WRITE_Msk |
-                           SDMMC_EXT_CSD_IDX_Msk(SDMMC_EXT_CSD_CMD_BOOT_CFG) |
-                           (SDMMC_EXT_CSD_BOOT_WR_PROTECT << SDMMC_EXT_CSD_VAL_Pos);
-        if (sdhc_send_cmd(pHsd, &pHsd->sd_cmd) != SDHC_STATUS_OK) {
-            sd_error_handler();
+        /* EXT_CSD[175] ERASE_GROUP_DEF = 1: use high-capacity erase groups.
+         * The macro is named BOOT_CFG, but the index written is 175.
+         * A rejection leaves the card in TRAN and is not fatal.
+         */
+        sw_status = sd_emmc_switch(pHsd, SDMMC_EXT_CSD_CMD_BOOT_CFG,
+                                   SDMMC_EXT_CSD_BOOT_WR_PROTECT);
+        if (sw_status == SD_DRV_STATUS_ERR) {
+            SD_LOG_WRN("eMMC ERASE_GROUP_DEF rejected, continuing");
+        } else if (sw_status != SD_DRV_STATUS_OK) {
+            return sw_status;
         }
-        sys_busy_loop_us(SDMMC_CMD6_DELAY);
 
-        /* Switch HS timing */
-        pHsd->sd_cmd.arg = SDMMC_EXT_CSD_WRITE_Msk |
-                           SDMMC_EXT_CSD_IDX_Msk(SDMMC_EXT_CSD_CMD_HS_MODE) |
-                           (SDMMC_EXT_CSD_HS_MODE << SDMMC_EXT_CSD_VAL_Pos);
-        if (sdhc_send_cmd(pHsd, &pHsd->sd_cmd) != SDHC_STATUS_OK) {
-            sd_error_handler();
-        }
-        sys_busy_loop_us(SDMMC_CMD6_DELAY);
+        /* HS_TIMING is not written here. sd_emmc_set_hs() writes it only
+         * when more than 25 MHz is requested, for every bus width.
+         */
 
-        /* Send ACMD6 to change Bus width */
-        pHsd->sd_cmd.arg = SDMMC_EXT_CSD_WRITE_Msk |
-                           SDMMC_EXT_CSD_IDX_Msk(SDMMC_EXT_CSD_CMD_BUS_WIDTH) |
-                           (buswidth << SDMMC_EXT_CSD_VAL_Pos);
-        if (sdhc_send_cmd(pHsd, &pHsd->sd_cmd) != SDHC_STATUS_OK) {
-            sd_error_handler();
+        /* EXT_CSD[183] BUS_WIDTH: 0 = 1-bit, 1 = 4-bit, 2 = 8-bit (SDR) */
+        sw_status = sd_emmc_switch(pHsd, SDMMC_EXT_CSD_CMD_BUS_WIDTH, buswidth);
+        if (sw_status != SD_DRV_STATUS_OK) {
+            SD_LOG_ERR("eMMC BUS_WIDTH switch to %u failed",
+                       (unsigned int)buswidth);
+            return sw_status;
         }
-        sys_busy_loop_us(SDMMC_CMD6_DELAY);
     }
 
     io_param.sdmmc_bus_width = (sdmmc_bus_width_t)buswidth;
@@ -820,6 +915,66 @@ static SD_DRV_STATUS sd_switch_speed_mode(sd_handle_t *pHsd, uint8_t mode)
 }
 
 /**
+ * \fn           static SD_DRV_STATUS sd_emmc_set_hs(sd_handle_t *pHsd, uint32_t clock_freq)
+ * \brief        Switch an eMMC to High Speed SDR and raise the host to 50 MHz.
+ *               The card is switched first (EXT_CSD HS_TIMING = 1), the host
+ *               clock second. A rejected switch or a failed 50 MHz setting
+ *               leaves the bus at 25 MHz.
+ * \param[in]    pHsd - Global SD Handle pointer
+ * \param[in]    clock_freq - requested bus clock in Hz
+ * \return       SD_DRV_STATUS_OK if the bus runs at 25 or 50 MHz, else an error
+ */
+static SD_DRV_STATUS sd_emmc_set_hs(sd_handle_t *pHsd, uint32_t clock_freq)
+{
+    sdmmc_io_t    io_param = {0};
+    SD_DRV_STATUS status;
+
+    if (clock_freq < SDMMC_CLK_50_MHZ) {
+        if (clock_freq > SDMMC_CLK_25_MHZ) {
+            /* The host supports 25 or 50 MHz only. Do not round up. */
+            SD_LOG_WRN("eMMC: %" PRIu32 " Hz not supported, using 25 MHz", clock_freq);
+        }
+        return SD_DRV_STATUS_OK;
+    }
+
+    if (clock_freq > SDMMC_CLK_50_MHZ) {
+        SD_LOG_WRN("eMMC: %" PRIu32 " Hz capped at 50 MHz (HS200/HS400 not supported)",
+                   clock_freq);
+    }
+
+    if ((pHsd->mmc_ext_csd.device_type & SDMMC_EXT_CSD_DEV_TYPE_HS52) == 0U) {
+        SD_LOG_WRN("eMMC: DEVICE_TYPE 0x%02x has no HS52, staying at 25 MHz",
+                   (unsigned int)pHsd->mmc_ext_csd.device_type);
+        return SD_DRV_STATUS_OK;
+    }
+
+    status = sd_emmc_switch(pHsd, SDMMC_EXT_CSD_CMD_HS_MODE, SDMMC_EXT_CSD_HS_MODE);
+    if (status == SD_DRV_STATUS_ERR) {
+        /* Rejected: the card is in TRAN and still in legacy timing. */
+        SD_LOG_WRN("eMMC: HS_TIMING rejected, staying at 25 MHz");
+        return SD_DRV_STATUS_OK;
+    }
+    if (status != SD_DRV_STATUS_OK) {
+        return status;
+    }
+
+    /* SDMMC_CLK_50MHZ also sets HOST_CTRL1 High Speed Enable. */
+    io_param.sdmmc_clock = SDMMC_CLK_50MHZ;
+    if (sd_set_io(&io_param, SDMMC_SET_IO_CLK) != SD_DRV_STATUS_OK) {
+        SD_LOG_WRN("eMMC: host clock 50 MHz failed, falling back to 25 MHz");
+        io_param.sdmmc_clock = SDMMC_CLK_25MHZ;
+        if (sd_set_io(&io_param, SDMMC_SET_IO_CLK) != SD_DRV_STATUS_OK) {
+            SD_LOG_ERR("eMMC: host clock 25 MHz restore failed");
+            return SD_DRV_STATUS_ERR;
+        }
+        return SD_DRV_STATUS_OK;
+    }
+
+    SD_LOG_INF("eMMC: High Speed SDR, 50 MHz");
+    return SD_DRV_STATUS_OK;
+}
+
+/**
  * \fn           static SD_DRV_STATUS sd_card_init(sd_handle_t *pHsd, sd_param_t *p_sd_param)
  * \brief        initialize card
  * \param[in]    sd global handle pointer
@@ -969,7 +1124,18 @@ RE_INIT:
     SD_LOG_DBG("Target speed mode: %d (clock: %d Hz)",
         target_speed_mode, p_sd_param->clock_freq);
 
-    if (target_speed_mode != SDMMC_SPEED_MODE_DEFAULT) {
+    if (pHsd->sd_card.cardtype == SDMMC_CARD_MMC) {
+        /* eMMC CMD6 is EXT_CSD SWITCH, not SD SWITCH_FUNC: never send the SD
+         * speed-mode commands to an eMMC. Keep the host at 25 MHz or below
+         * here. sd_emmc_set_hs() raises it after HS_TIMING is written.
+         */
+        io_param.sdmmc_clock = (p_sd_param->clock_freq > SDMMC_CLK_25_MHZ) ?
+                               SDMMC_CLK_25MHZ : SDMMC_CLK_ENABLE;
+        if (sd_set_io(&io_param, SDMMC_SET_IO_CLK) != SD_DRV_STATUS_OK) {
+            SD_LOG_ERR("eMMC: initial host clock setting failed");
+            return SD_DRV_STATUS_CARD_INIT_ERR;
+        }
+    } else if (target_speed_mode != SDMMC_SPEED_MODE_DEFAULT) {
         if (sd_check_speed_mode(pHsd, target_speed_mode) != SD_DRV_STATUS_OK) {
             SD_LOG_WRN("CMD6 CHECK failed, resetting DAT/CMD lines");
             sdhc_reset(pHsd, (uint8_t)(SDHC_SW_RST_DAT_Msk | SDHC_SW_RST_CMD_Msk));
@@ -1004,6 +1170,14 @@ RE_INIT:
                 SD_LOG_ERR("Failed to set bus width to %d",
                             (pHsd->sd_param.bus_width == SDMMC_8_BIT_MODE) ? 8 :
                             (pHsd->sd_param.bus_width == SDMMC_4_BIT_MODE) ? 4 : 1);
+                return SD_DRV_STATUS_CARD_INIT_ERR;
+            }
+        }
+
+        /* Runs for every bus width, including 1-bit. */
+        if (pHsd->sd_card.cardtype == SDMMC_CARD_MMC) {
+            if (sd_emmc_set_hs(pHsd, p_sd_param->clock_freq) != SD_DRV_STATUS_OK) {
+                SD_LOG_ERR("eMMC: high-speed setup failed");
                 return SD_DRV_STATUS_CARD_INIT_ERR;
             }
         }
@@ -1110,6 +1284,7 @@ void sdmmc_decode_card_ext_csd(sd_handle_t *pHsd, uint8_t *praw_ext_csd)
         ((1 << 3U) & praw_ext_csd[196U]) | ((1 << 2U) & praw_ext_csd[196U]) |
         ((1 << 1U) & praw_ext_csd[196U]) | ((1 << 0U) & praw_ext_csd[196U]);
     pHsd->mmc_ext_csd.mmc_ext_csd_ver  = praw_ext_csd[192];
+    pHsd->mmc_ext_csd.generic_cmd6_time = praw_ext_csd[SDMMC_EXT_CSD_GENERIC_CMD6_TIME];
     pHsd->mmc_ext_csd.power_class      = praw_ext_csd[187] & 0xF;
     pHsd->mmc_ext_csd.mmc_drv_strength = praw_ext_csd[197];
     pHsd->mmc_ext_csd.cache_size = (praw_ext_csd[252] << 24U) +
