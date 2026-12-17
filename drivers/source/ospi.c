@@ -358,6 +358,7 @@ void ospi_send_polling(OSPI_Type *ospi, ospi_transfer_t *transfer)
             tx_count = (transfer->tx_total_cnt - transfer->tx_current_cnt);
         }
 
+        ospi->OSPI_TXFTLR &= ~SPI_TXFTLR_TXFTHR_MASK;
         ospi->OSPI_TXFTLR |= ((tx_count - 1U) << SPI_TXFTLR_TXFTHR_SHIFT);
 
         for (uint32_t i = 0; i < tx_count; i++) {
@@ -684,6 +685,7 @@ void ospi_hyperbus_send(OSPI_Type *ospi, ospi_transfer_t *transfer)
             tx_count = (transfer->tx_total_cnt - transfer->tx_current_cnt);
         }
 
+        ospi->OSPI_TXFTLR &= ~SPI_TXFTLR_TXFTHR_MASK;
         ospi->OSPI_TXFTLR |= ((tx_count - 1U) << SPI_TXFTLR_TXFTHR_SHIFT);
 
         for (i = 0; i < tx_count; i++) {
